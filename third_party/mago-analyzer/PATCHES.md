@@ -4650,3 +4650,17 @@ The previous pass already walked them on its body's back edge, entered through t
 and recorded its issues. That is PHPStan's
 [`ForHandler`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/StmtHandler/ForHandler.php)
 final walk (shipfastlabs/pun#104). `crates/pun-analyse/tests/for_update_narrowing.rs` covers it against PHPStan 2.3.5.
+## Remembered calls with variable arguments
+
+`utils/expression/mod.rs` `remembered_arguments()`: a remembered function or method call may also take plain
+variables as arguments, and `get_remembered_function_call_id()` remembers a call of a variable (`$box()`) and of a
+function with by-reference parameters, as MutatingScope::specifyExpressionType() keeps the type of any FuncCall or
+MethodCall a condition narrowed (`$this->get($name) instanceof Box && $this->get($name)->open`, `reset($items)`,
+shipfastlabs/pun#106). The id lists each variable it reads after the arguments' hash (`$this->get#<hash>@name()`, a
+variable callee last: `#<hash>@box()`). `expression/assignment/mod.rs` `forget_stable_method_results()` forgets the
+calls that read a written variable, or a variable bound to it by reference (`remembered_call_reads()`), as
+MutatingScope::invalidateExpression() drops every expression that holds the assigned one. A by-reference argument
+write (`usort($items, ...)`) goes through the same assignment. Other argument expressions (`f($o->name)`) and static
+calls are still not remembered. `assertion.rs` `scrape_assertions()` and `formula.rs`
+`get_boolean_literal_comparison_formula()` keep such a call's own truthiness only when it asserts nothing else, so
+`!is_callable($v)` and `is_string($v) === false` still narrow `$v`.

@@ -403,14 +403,21 @@ fn get_extended_expression_id<'ast, 'arena>(
 
 /// FuncCallHandler::isFuncCallNarrowable() with rememberPossiblyImpureFunctionValues: a call of a known function that
 /// may be pure (no `@phpstan-impure`, no `void` return, and for a built-in one no side effects in PHPStan's reflection)
-/// keeps its narrowed type while its expression is unchanged. Only calls whose arguments are all literal strings or
-/// integers are tracked, so no variable write can change them. The arguments are hashed, so that the id holds none of
-/// `[`, `-` and `:`.
+/// keeps its narrowed type while its expression is unchanged. So does a call of a variable (`$box()`), which PHPStan
+/// narrows unless its callable type is impure. Only calls whose arguments are literal strings or integers or plain
+/// variables are tracked; see `remembered_arguments()` for how a write to such a variable forgets the call. The
+/// arguments are hashed, so that the id holds none of `[`, `-` and `:`.
 pub fn get_remembered_function_call_id<'arena>(
     call: &FunctionCall<'arena>,
     resolved_names: &ResolvedNames<'arena>,
     codebase: &CodebaseMetadata,
 ) -> Option<Word> {
+    // the id of a variable's call is its arguments' part with the callee as the last variable it reads
+    if let Expression::Variable(Variable::Direct(callee)) = call.function {
+        let arguments = remembered_arguments(&call.argument_list)?;
+        let callee = callee.name.strip_prefix(b"$").unwrap_or(callee.name);
+        return Some(word(format!("{arguments}@{}()", String::from_utf8_lossy(callee)).as_bytes()));
+    }
     let Expression::Identifier(identifier) = call.function else {
         return None;
     };
@@ -423,42 +430,71 @@ pub fn get_remembered_function_call_id<'arena>(
             || function.flags.is_built_in() && !function.flags.is_pure(),
             |effects| effects == ReflectedSideEffects::Yes,
         )
-        || function.parameters.iter().any(|p| p.flags.is_by_reference())
     {
         return None;
     }
-    let hash = literal_arguments_hash(&call.argument_list)?;
-    Some(word(format!("{}#{hash:016x}()", String::from_utf8_lossy(name).to_ascii_lowercase()).as_bytes()))
+    let arguments = remembered_arguments(&call.argument_list)?;
+    Some(word(format!("{}{arguments}()", String::from_utf8_lossy(name).to_ascii_lowercase()).as_bytes()))
 }
 
-/// A hash of a call's arguments when all are positional literal strings or integers, which no write can change.
-pub fn literal_arguments_hash(argument_list: &ArgumentList<'_>) -> Option<u64> {
+/// The arguments part of a remembered call's id, when all are positional literal strings or integers or plain
+/// variables: `#` and a hash of them, then `@name` for each variable argument. MutatingScope::invalidateExpression()
+/// forgets a call whose arguments read an assigned variable; `remembered_call_reads()` finds those ids.
+pub fn remembered_arguments(argument_list: &ArgumentList<'_>) -> Option<String> {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut variables = String::new();
     for argument in argument_list.arguments.iter() {
         let mago_syntax::cst::Argument::Positional(argument) = argument else {
             return None;
         };
-        let raw = match argument.value {
+        let (raw, kind) = match argument.value {
             _ if argument.ellipsis.is_some() => return None,
-            Expression::Literal(Literal::String(string)) => string.value?,
-            Expression::Literal(Literal::Integer(integer)) => integer.raw,
+            Expression::Literal(Literal::String(string)) => (string.value?, 0),
+            Expression::Literal(Literal::Integer(integer)) => (integer.raw, 1),
+            Expression::Variable(Variable::Direct(variable)) => {
+                let name = variable.name.strip_prefix(b"$").unwrap_or(variable.name);
+                variables.push('@');
+                variables.push_str(&String::from_utf8_lossy(name));
+                (variable.name, 2)
+            }
             _ => return None,
         };
         for byte in raw.iter().chain(b"\0,") {
             hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
         }
-        hash = (hash ^ u64::from(matches!(argument.value, Expression::Literal(Literal::Integer(_))))).wrapping_mul(0x0100_0000_01b3);
+        hash = (hash ^ kind).wrapping_mul(0x0100_0000_01b3);
     }
-    Some(hash)
+    Some(format!("#{hash:016x}{variables}"))
 }
 
-/// The method name part of a remembered method call's id: the name, with a hash of literal arguments after `#`.
+/// Whether a remembered call's id reads the plain variable `variable` (with its `$`) as an argument or as its callee.
+pub fn remembered_call_reads(id: &[u8], variable: &[u8]) -> bool {
+    let Some(name) = variable.strip_prefix(b"$") else {
+        return false;
+    };
+    let Some(arguments) = id.strip_suffix(b"()") else {
+        return false;
+    };
+    let Some(hash) = memchr::memrchr(b'#', arguments) else {
+        return false;
+    };
+    arguments[hash..].split(|byte| *byte == b'@').skip(1).any(|read| read == name)
+}
+
+/// Whether a remembered call's id reads a variable as an argument or as its callee.
+pub fn remembered_call_reads_variables(id: &[u8]) -> bool {
+    id.strip_suffix(b"()")
+        .and_then(|arguments| Some(&arguments[memchr::memrchr(b'#', arguments)?..]))
+        .is_some_and(|arguments| arguments.contains(&b'@'))
+}
+
+/// The method name part of a remembered method call's id: the name, with its arguments' part after it.
 pub fn remembered_method_name(method: &[u8], argument_list: &ArgumentList<'_>) -> Option<Word> {
     if argument_list.arguments.is_empty() {
         return Some(word(method));
     }
-    let hash = literal_arguments_hash(argument_list)?;
-    Some(word(format!("{}#{hash:016x}", String::from_utf8_lossy(method)).as_bytes()))
+    let arguments = remembered_arguments(argument_list)?;
+    Some(word(format!("{}{arguments}", String::from_utf8_lossy(method)).as_bytes()))
 }
 
 pub fn get_property_access_expression_id<'ast, 'arena>(

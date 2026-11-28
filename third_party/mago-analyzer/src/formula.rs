@@ -32,6 +32,7 @@ use crate::utils::expression::expression_has_observable_side_effect;
 use crate::utils::expression::expression_is_nullsafe;
 use crate::utils::expression::get_access_base_expressions;
 use crate::utils::expression::get_non_nullsafe_expression_id;
+use crate::utils::expression::remembered_call_reads_variables;
 use crate::utils::misc::unwrap_expression;
 
 /// Recursively traverses a conditional expression to generate a corresponding logical formula.
@@ -82,7 +83,10 @@ fn get_boolean_literal_comparison_formula<A>(
 where
     A: Arena,
 {
-    if let Some(var_name) = assertion_context.get_expression_id(other_side) {
+    // a remembered call that reads variables (`is_string($v) === false`) also narrows what it asserts on them
+    if let Some(var_name) = assertion_context.get_expression_id(other_side)
+        && !remembered_call_reads_variables(var_name.as_bytes())
+    {
         let assertion = if is_identical == literal_is_true { Assertion::Truthy } else { Assertion::Falsy };
 
         let mut clause_map = AssertionMap::default();

@@ -69,6 +69,7 @@ use crate::utils::expression::get_expression_id;
 use crate::utils::expression::get_index_id;
 use crate::utils::expression::get_literal_array_key;
 use crate::utils::expression::get_non_nullsafe_expression_id;
+use crate::utils::expression::remembered_call_reads_variables;
 use crate::utils::misc::unwrap_expression;
 
 #[derive(Debug, Clone, Copy)]
@@ -89,7 +90,8 @@ where
 
     let mut if_types = WordMap::default();
 
-    if let Some(var_name) = assertion_context.get_expression_id(expression) {
+    let own_id = assertion_context.get_expression_id(expression);
+    if let Some(var_name) = own_id {
         if_types.insert(var_name, vec![vec![Assertion::Truthy]]);
     }
 
@@ -114,6 +116,13 @@ where
             return if negated_assertions.is_empty() { vec![] } else { vec![negated_assertions] };
         }
         Expression::Call(call) => {
+            // A remembered call that reads variables narrows itself only when it asserts nothing else, as before such
+            // calls were remembered: `!is_callable($v)` must keep negating the one assertion on `$v`.
+            let reads_variables = own_id.filter(|id| remembered_call_reads_variables(id.as_bytes()));
+            if let Some(id) = reads_variables {
+                if_types.remove(&id);
+            }
+
             // Collect `@assert` assertions.
             if_types.extend(process_custom_assertions(call.span(), artifacts));
 
@@ -198,6 +207,12 @@ where
                         if_types.insert(first_argument_expression_id, vec![callables]);
                     }
                 }
+            }
+
+            if let Some(id) = reads_variables
+                && if_types.is_empty()
+            {
+                if_types.insert(id, vec![vec![Assertion::Truthy]]);
             }
         }
         Expression::Construct(construct) => match construct {

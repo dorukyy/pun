@@ -79,6 +79,7 @@ use crate::utils::expression::get_block_expression_id;
 use crate::utils::expression::get_expression_id;
 use crate::utils::expression::get_non_nullsafe_expression_id;
 use crate::utils::expression::get_root_expression_id;
+use crate::utils::expression::remembered_call_reads;
 use crate::utils::expression::variable::get_variables_referenced_in_expression;
 use crate::utils::misc::unwrap_expression;
 
@@ -675,8 +676,24 @@ where
 /// Forgets the remembered results of mutation-free method calls that a write to `target_expression` may change.
 pub(crate) fn forget_stable_method_results(block_context: &mut BlockContext<'_>, target_expression: &Expression<'_>) {
     if let Some(root) = get_root_expression_id(target_expression) {
-        let belongs_to_root =
-            |key: &Word| key.as_bytes().strip_prefix(root.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"->"));
+        // a write to a plain variable also forgets the calls that read it, or a variable bound to it by reference,
+        // as an argument or call it
+        let written: Vec<Word> = if matches!(target_expression, Expression::Variable(Variable::Direct(_))) {
+            let referenced = block_context.references_in_scope.get(&root).copied().unwrap_or(root);
+            let mut written = vec![root, referenced];
+            written.extend(
+                (block_context.references_in_scope.iter())
+                    .filter(|(_, target)| **target == root || **target == referenced)
+                    .map(|(reference, _)| *reference),
+            );
+            written
+        } else {
+            Vec::new()
+        };
+        let belongs_to_root = |key: &Word| {
+            key.as_bytes().strip_prefix(root.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"->"))
+                || written.iter().any(|variable| remembered_call_reads(key.as_bytes(), variable.as_bytes()))
+        };
 
         block_context.stable_method_call_assertions.retain(|key, _| !belongs_to_root(key));
         block_context.stable_method_calls.retain(|key| !belongs_to_root(key));

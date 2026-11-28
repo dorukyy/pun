@@ -190,6 +190,7 @@ mod reference_array_read_values;
 mod refined_isset_keys;
 mod reflection_parameter_lists;
 mod relative_path;
+mod remembered_call_arguments;
 mod renamed_named_argument;
 mod repeated_assertion_expressions;
 mod requested_method_names;
