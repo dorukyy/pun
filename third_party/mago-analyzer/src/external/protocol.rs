@@ -2988,7 +2988,7 @@ fn decode_complete_object(reader: &mut PayloadReader<'_>, depth: usize) -> Resul
                 let optional = reader.read_bool("object shape property optional flag")?;
                 known_properties.insert(name, (optional, decode_complete_union(reader, depth + 1)?));
             }
-            TObject::WithProperties(TObjectWithProperties { known_properties, sealed })
+            TObject::WithProperties(TObjectWithProperties { known_properties, sealed, template_keys: BTreeMap::new() })
         }
         5 => TObject::HasMethod(TObjectHasMethod {
             method: word(reader.read_bytes("required method name")?),

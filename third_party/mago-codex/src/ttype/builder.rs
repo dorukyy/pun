@@ -35,6 +35,7 @@ use crate::ttype::atomic::generic::TGenericParameter;
 use crate::ttype::atomic::iterable::TIterable;
 use crate::ttype::atomic::object::TObject;
 use crate::ttype::atomic::object::named::TNamedObject;
+use crate::ttype::atomic::object::with_properties::TObjectWithProperties;
 use crate::ttype::atomic::reference::*;
 use crate::ttype::atomic::scalar::TScalar;
 use crate::ttype::atomic::scalar::class_like_string::*;
@@ -952,6 +953,7 @@ fn get_object_from_type(
     };
 
     let mut known_properties = BTreeMap::new();
+    let mut template_keys = BTreeMap::new();
     for property in &properties.fields {
         let property_is_optional = property.is_optional();
 
@@ -960,7 +962,17 @@ fn get_object_from_type(
         };
 
         let key = match field_key.key {
-            ShapeKey::String { value, .. } => word(unescape_shape_key(value)),
+            // Pun: a bare key naming a template (`object{TKey: int}`) refers to it, as in PHPStan's TypeNodeResolver
+            ShapeKey::String { value, raw, .. } => {
+                let key = word(unescape_shape_key(value));
+                if raw.is_none()
+                    && let Some(defining_entities) = type_context.get_template_definition(key)
+                {
+                    template_keys.insert(key, wrap_atomic(get_template_atomic(defining_entities, key)));
+                }
+
+                key
+            }
             ShapeKey::Integer { value, .. } => i64_word(value),
             ShapeKey::ClassLikeConstant { class_name, constant_name, .. } => {
                 concat_word!(class_name.value, b"::", constant_name.value)
@@ -972,7 +984,11 @@ fn get_object_from_type(
         known_properties.insert(key, (property_is_optional, property_type));
     }
 
-    Ok(TAtomic::Object(TObject::new_with_properties(properties.ellipsis.is_none(), known_properties)))
+    Ok(TAtomic::Object(TObject::WithProperties(TObjectWithProperties {
+        known_properties,
+        sealed: properties.ellipsis.is_none(),
+        template_keys,
+    })))
 }
 
 #[inline]

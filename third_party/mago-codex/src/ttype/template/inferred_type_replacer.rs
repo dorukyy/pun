@@ -4,6 +4,7 @@ use foldhash::HashMap;
 use foldhash::HashSet;
 
 use mago_word::Word;
+use mago_word::word;
 
 use crate::metadata::CodebaseMetadata;
 use crate::misc::GenericParent;
@@ -14,9 +15,11 @@ use crate::ttype::atomic::callable::TCallable;
 use crate::ttype::atomic::derived::TDerived;
 use crate::ttype::atomic::generic::TGenericParameter;
 use crate::ttype::atomic::object::TObject;
+use crate::ttype::atomic::object::with_properties::TObjectWithProperties;
 use crate::ttype::atomic::reference::TReference;
 use crate::ttype::atomic::scalar::TScalar;
 use crate::ttype::atomic::scalar::class_like_string::TClassLikeString;
+use crate::ttype::combine_union_types;
 use crate::ttype::combiner;
 use crate::ttype::get_mixed;
 use crate::ttype::get_never;
@@ -405,6 +408,14 @@ fn replace_atomic(
             for (_, property) in shape.known_properties.values_mut() {
                 *property = replace_with_polarity(property, template_result, codebase, polarity);
             }
+
+            if !shape.template_keys.is_empty() {
+                resolve_template_keys(shape, template_result, codebase, polarity);
+                // every name was a template resolved to a non-literal string: PHPStan's ObjectWithoutClassType
+                if shape.known_properties.is_empty() {
+                    return TAtomic::Object(TObject::Any);
+                }
+            }
         }
         TAtomic::Callable(TCallable::Signature(signature)) => {
             for parameter in signature.get_parameters_mut() {
@@ -507,4 +518,44 @@ fn replace_atomic(
     }
 
     atomic
+}
+
+/// Pun: renames the keys of an object shape that name a template (`object{TKey: int}`) once the template is
+/// replaced, like PHPStan's `LateResolvableObjectShapeType::getResult()`. A single literal string names the
+/// property; several literal strings each name an optional one; any other string leaves the name unknown, so the
+/// property is dropped. A key whose template is not replaced stays as written.
+fn resolve_template_keys(
+    shape: &mut TObjectWithProperties,
+    template_result: &TemplateResult,
+    codebase: &CodebaseMetadata,
+    polarity: Variance,
+) {
+    for (key, key_type) in std::mem::take(&mut shape.template_keys) {
+        let key_type = replace_with_polarity(&key_type, template_result, codebase, polarity);
+        if key_type.has_template_types() {
+            shape.template_keys.insert(key, key_type);
+            continue;
+        }
+
+        let Some((optional, value_type)) = shape.known_properties.remove(&key) else {
+            continue;
+        };
+
+        let names: Vec<&[u8]> = key_type.types.iter().filter_map(|atomic| atomic.get_literal_string_value()).collect();
+        if let [name] = names.as_slice()
+            && key_type.types.len() == 1
+        {
+            shape.known_properties.insert(word(name), (optional, value_type));
+            continue;
+        }
+
+        for name in names {
+            let name = word(name);
+            let merged = match shape.known_properties.remove(&name) {
+                Some((_, existing)) => combine_union_types(&existing, &value_type, codebase, Default::default()),
+                None => value_type.clone(),
+            };
+            shape.known_properties.insert(name, (true, merged));
+        }
+    }
 }

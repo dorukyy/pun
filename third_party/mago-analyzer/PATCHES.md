@@ -4650,6 +4650,7 @@ The previous pass already walked them on its body's back edge, entered through t
 and recorded its issues. That is PHPStan's
 [`ForHandler`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/StmtHandler/ForHandler.php)
 final walk (shipfastlabs/pun#104). `crates/pun-analyse/tests/for_update_narrowing.rs` covers it against PHPStan 2.3.5.
+
 ## Remembered calls with variable arguments
 
 `utils/expression/mod.rs` `remembered_arguments()`: a remembered function or method call may also take plain
@@ -4664,6 +4665,7 @@ write (`usort($items, ...)`) goes through the same assignment. Other argument ex
 calls are still not remembered. `assertion.rs` `scrape_assertions()` and `formula.rs`
 `get_boolean_literal_comparison_formula()` keep such a call's own truthiness only when it asserts nothing else, so
 `!is_callable($v)` and `is_string($v) === false` still narrow `$v`.
+
 ## Templates of the calling scope are not inferred by a call
 
 `invocation/template_inference.rs` `is_argument_template()`: a call binds no bound to a template of the calling scope
@@ -4673,6 +4675,7 @@ parameter type through the receiver: `callable($this)` of `Conditionable::when()
 so the `$this` branch of `when()`'s conditional return became `Builder<Model>` (shipfastlabs/pun#125). PHPStan types
 such a template with TemplateTypeArgumentStrategy, and TemplateTypeHelper::resolveTemplateTypes() never resolves an
 argument template. A recursive call still infers its own templates.
+
 ## The deferred PHPDoc iterable union
 
 `external/protocol.rs` (derived kind 10) and `invocation/resolver.rs` carry mago-codex's `TDerived::IterableUnion`, a
@@ -4683,6 +4686,7 @@ PHPDoc union with `X[]` members (see mago-codex's PATCHES.md, shipfastlabs/pun#9
 only a `false` `$preserve_keys` makes a list; a flag of unknown value keeps the iterator's key type. Pun registers
 the provider, so `iterator_to_array(\Generator|Order[], false)` is `list<Order>`, read from the intersection's
 `iterable<Order>` that template inference misses.
+
 ## Static variables typed from their usages only with bleeding edge
 
 `settings.rs` `static_variables_from_usages`, `statement/static.rs` and `expression/binary/null_coalesce.rs`
@@ -4696,8 +4700,15 @@ the same inference types, are typed from their usages either way, as PHPStan's `
 Box::make();` returned `mixed` with bleeding edge (shipfastlabs/pun#112). PHPStan's exclusions (generators, `$$name`,
 `extract()`, `include`, `eval`, by-reference and `global` variables keep `mixed`) are not ported.
 `crates/pun-analyse/tests/bleeding_edge_static_variables.rs` covers it against PHPStan 2.3.5.
+
 ## A function another file declares too
 
 `statement/function_like/function.rs` `Function::analyze()`: a declaration that lost its name to another file's
 analyses its body with its own metadata from mago-codex's `shadowed_functions` instead of reporting
 `DuplicateDefinition` and skipping it (shipfastlabs/pun#194). A duplicate in one file is still reported and skipped.
+
+## Object shapes built without template keys
+
+`reconciler/assertion_reconciler.rs` and `external/protocol.rs` build their `TObjectWithProperties` with an empty
+`template_keys`, the field mago-codex's "Object shape keys that name a template" patch adds (shipfastlabs/pun#148):
+an intersected shape and a decoded one carry no keys that name a template.

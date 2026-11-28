@@ -1452,6 +1452,7 @@ does: a member that is iterable, of a value type containing every `X`, takes `X`
 `Object&iterable<X>`), and `array<X>` stays only when no member does. Bare `\Generator` counts as a class without
 type arguments, as its parameters are template defaults. `@return \Generator|Order[]` iterated as `mixed`, not
 `Order` (shipfastlabs/pun#99). `crates/pun-analyse/tests/phpdoc_iterable_unions.rs` covers it against PHPStan 2.3.5.
+
 ## Each declaration of a function two files declare
 
 `metadata/mod.rs` `shadowed_functions` and `shadow_function()`, filled by `extend()`, `extend_ref()` and
@@ -1459,6 +1460,7 @@ type arguments, as its parameters are template defaults. `@return \Generator|Ord
 same name, the declaration `function_likes` does not keep is kept by its span, so its body is analysed against its
 own signature, as PHPStan does, instead of being skipped (shipfastlabs/pun#194). Calls still resolve to the kept
 declaration. `crates/pun-analyse/tests/duplicate_functions.rs` covers it against PHPStan 2.3.5.
+
 ## A trait before the class that uses it and that it requires
 
 `populator/sorter.rs` `visit()`: a `@phpstan-require-extends` or `@phpstan-require-implements` class that itself
@@ -1471,3 +1473,19 @@ single-model state and typed `create()` after it as `Widget|Collection<int, Widg
 (shipfastlabs/pun#94). The trait now always comes first.
 `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunFactoryTraitStatesTest.json` covers it against PHPStan 2.3.7
 with Larastan 3.15.0.
+
+## Object shape keys that name a template
+
+`ttype/builder.rs` `get_object_from_type()`: a bare object shape key that names a template in scope
+(`object{TKey: int}`) refers to that template, as in
+[`TypeNodeResolver::resolveObjectShapeNode()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/PhpDoc/TypeNodeResolver.php#L1273-L1288);
+a quoted key stays a literal. `ttype/atomic/object/with_properties.rs` adds `TObjectWithProperties::template_keys`,
+each such key with its template type, which `append_child_nodes()` lists so the shape counts as holding a template.
+`ttype/template/inferred_type_replacer.rs` `resolve_template_keys()` renames the key once the template is replaced, as
+`LateResolvableObjectShapeType::getResult()` does: one literal string names the property, several each name an
+optional one, and any other string drops it (with no property left, the shape is `object`). Larastan 3.15's
+`BelongsToMany` stub types the related model `TRelatedModel&object{TAccessor: TPivotModel}`, so
+`BelongsToMany<Member, $this, Membership, 'pivot'>` gives `Member&object{pivot: Membership}`, not
+`object{TAccessor: Membership}` (shipfastlabs/pun#148). A renamed key's place in the shape follows Mago's word order,
+not the written order. `crates/pun-analyse/tests/object_shape_template_keys.rs` covers it against PHPStan 2.3.7 and
+Larastan 3.15.0.

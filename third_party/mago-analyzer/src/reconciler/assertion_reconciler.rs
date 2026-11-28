@@ -494,6 +494,7 @@ where
     Some(TAtomic::Object(TObject::WithProperties(TObjectWithProperties {
         known_properties,
         sealed: first.sealed || second.sealed,
+        template_keys: Default::default(),
     })))
 }
 
