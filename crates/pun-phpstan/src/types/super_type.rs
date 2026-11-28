@@ -426,17 +426,36 @@ pub(super) fn signature_super(ours: &Signature, b: &Type, accept: Option<bool>) 
 }
 
 pub(super) fn specialize_signature(ours: &Signature, theirs: &Signature) -> Signature {
-    let mut map = TemplateMap::default();
-    for (i, param) in theirs.params.iter().enumerate() {
-        let received = if param.variadic {
-            Some(union(
-                ours.params.iter().skip(i).map(|p| p.ty.clone()).collect(),
-            ))
-        } else {
-            ours.params.get(i).map(|p| p.ty.clone())
+    // GenericParametersAcceptorResolver::resolve() keys the argument types by parameter name, so parameters that share
+    // a name (the unnamed ones of a PHPDoc `Closure(T, int)` are all ``) all receive the last such argument's type
+    let mut named: Vec<(&str, Type)> = Vec::new();
+    for (i, p) in ours.params.iter().enumerate() {
+        let (name, ty) = match theirs.params.get(i) {
+            Some(param) => (param.name.as_str(), p.ty.clone()),
+            None => match theirs.params.last() {
+                Some(last) if last.variadic => {
+                    let ty = match named.iter().find(|(n, _)| *n == last.name) {
+                        Some((_, existing)) => union(vec![existing.clone(), p.ty.clone()]),
+                        None => p.ty.clone(),
+                    };
+                    (last.name.as_str(), ty)
+                }
+                _ => continue,
+            },
         };
-        if let Some(received) = received {
-            map = map.union(infer_template_types(&param.ty, &received));
+        match named.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, existing)) => *existing = ty,
+            None => named.push((name, ty)),
+        }
+    }
+    let mut map = TemplateMap::default();
+    for param in &theirs.params {
+        match named.iter().find(|(n, _)| *n == param.name) {
+            Some((_, received)) => map = map.union(infer_template_types(&param.ty, received)),
+            None if param.variadic => {
+                map = map.union(infer_template_types(&param.ty, &union(vec![])));
+            }
+            None => {}
         }
     }
     let map = map.with_errors(&theirs.templates.iter().collect::<Vec<_>>());

@@ -52,6 +52,7 @@ mod closure_capture_writes;
 mod closure_freshness;
 mod closure_from_callable;
 mod closure_union_parameters;
+mod closure_union_templates;
 mod coalesce_assignment_target_scopes;
 mod coalesce_inputs;
 mod coalesce_nullable_receiver;
