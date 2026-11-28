@@ -53,6 +53,10 @@ pub(super) fn registry(
     registry.register_function_provider(ReplaceOfMixed);
     registry.register_function_provider(GetClass);
     registry.register_function_provider(ClassRelations);
+    // IteratorToArrayFunctionReturnTypeExtension: the iterable value type, which reads an intersection's members
+    registry.register_function_provider(
+        mago_analyzer::plugin::libraries::stdlib::spl::IteratorToArrayProvider,
+    );
     registry.register_function_provider(
         mago_analyzer::plugin::libraries::stdlib::array::ArrayIsListProvider,
     );

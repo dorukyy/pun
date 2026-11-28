@@ -37,6 +37,7 @@ use mago_codex::ttype::atomic::derived::index_access::TIndexAccess;
 use mago_codex::ttype::atomic::derived::int_mask::TIntMask;
 use mago_codex::ttype::atomic::derived::int_mask_of::TIntMaskOf;
 use mago_codex::ttype::atomic::derived::intersection::TDerivedIntersection;
+use mago_codex::ttype::atomic::derived::iterable_union::TIterableUnion;
 use mago_codex::ttype::atomic::derived::key_of::TKeyOf;
 use mago_codex::ttype::atomic::derived::new::TNew;
 use mago_codex::ttype::atomic::derived::properties_of::TPropertiesOf;
@@ -2039,6 +2040,14 @@ fn encode_derived_snapshot<'type_info>(
                 encode_atomic_snapshot(writer, atomic, types, depth + 1)?;
             }
         }
+        TDerived::IterableUnion(iterable_union) => {
+            writer.write_u8(10);
+            write_snapshot_count(writer, iterable_union.get_members().len(), "iterable union members")?;
+            for member in iterable_union.get_members() {
+                encode_union_snapshot_inner(writer, member, types, depth + 1)?;
+            }
+            encode_union_snapshot_inner(writer, iterable_union.get_value_type(), types, depth + 1)?;
+        }
     }
 
     Ok(())
@@ -3159,6 +3168,14 @@ fn decode_complete_derived(reader: &mut PayloadReader<'_>, depth: usize) -> Resu
                 intersection.add_intersection_type(decode_complete_atomic(reader, depth + 1)?);
             }
             TDerived::Intersection(intersection)
+        }
+        10 => {
+            let count = reader.read_count("iterable union members", MAXIMUM_TYPE_MEMBERS)?;
+            let mut members = Vec::with_capacity(count);
+            for _ in 0..count {
+                members.push(decode_complete_union(reader, depth + 1)?);
+            }
+            TDerived::IterableUnion(TIterableUnion::new(members, decode_complete_union(reader, depth + 1)?))
         }
         unknown => return Err(protocol(format!("unknown complete derived type kind {unknown}"))),
     })

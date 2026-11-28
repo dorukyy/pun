@@ -4673,3 +4673,13 @@ parameter type through the receiver: `callable($this)` of `Conditionable::when()
 so the `$this` branch of `when()`'s conditional return became `Builder<Model>` (shipfastlabs/pun#125). PHPStan types
 such a template with TemplateTypeArgumentStrategy, and TemplateTypeHelper::resolveTemplateTypes() never resolves an
 argument template. A recursive call still infers its own templates.
+## The deferred PHPDoc iterable union
+
+`external/protocol.rs` (derived kind 10) and `invocation/resolver.rs` carry mago-codex's `TDerived::IterableUnion`, a
+PHPDoc union with `X[]` members (see mago-codex's PATCHES.md, shipfastlabs/pun#99).
+
+`plugin/libraries/stdlib/spl/iterator_to_array.rs`: as
+[`IteratorToArrayFunctionReturnTypeExtension`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Type/Php/IteratorToArrayFunctionReturnTypeExtension.php),
+only a `false` `$preserve_keys` makes a list; a flag of unknown value keeps the iterator's key type. Pun registers
+the provider, so `iterator_to_array(\Generator|Order[], false)` is `list<Order>`, read from the intersection's
+`iterable<Order>` that template inference misses.

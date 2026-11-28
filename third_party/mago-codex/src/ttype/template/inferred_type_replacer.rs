@@ -491,6 +491,14 @@ fn replace_atomic(
                     }
                 }
             }
+            TDerived::IterableUnion(iterable_union) => {
+                for member in iterable_union.get_members_mut() {
+                    *member = replace(member, template_result, codebase);
+                }
+
+                let replaced_value_type = replace(iterable_union.get_value_type(), template_result, codebase);
+                *iterable_union.get_value_type_mut() = replaced_value_type;
+            }
         },
         TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { constraint, .. })) => {
             *Arc::make_mut(constraint) = replace_atomic((**constraint).clone(), template_result, codebase, polarity);

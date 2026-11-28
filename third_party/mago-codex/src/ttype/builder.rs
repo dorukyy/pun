@@ -25,6 +25,7 @@ use crate::ttype::atomic::derived::index_access::TIndexAccess;
 use crate::ttype::atomic::derived::int_mask::TIntMask;
 use crate::ttype::atomic::derived::int_mask_of::TIntMaskOf;
 use crate::ttype::atomic::derived::intersection::TDerivedIntersection;
+use crate::ttype::atomic::derived::iterable_union::TIterableUnion;
 use crate::ttype::atomic::derived::key_of::TKeyOf;
 use crate::ttype::atomic::derived::new::TNew;
 use crate::ttype::atomic::derived::properties_of::TPropertiesOf;
@@ -64,6 +65,60 @@ fn get_nullable_union_from_type(
     })
 }
 
+/// The members of a PHPDoc union with `X[]` members, when another member is a plain class, an array or an iterable,
+/// the members [`TIterableUnion::resolve()`] may give the value type of the `X[]` members.
+fn get_iterable_union(
+    ttype: &Type<'_>,
+    scope: &NamespaceScope,
+    type_context: &TypeResolutionContext,
+    classname: Option<Word>,
+) -> Result<Option<TIterableUnion>, TypeError> {
+    let mut nodes = vec![ttype];
+    let mut leaves = Vec::new();
+    while let Some(node) = nodes.pop() {
+        match node {
+            Type::Union(UnionType { left, right, .. }) => {
+                nodes.push(right);
+                nodes.push(left);
+            }
+            leaf => leaves.push(leaf),
+        }
+    }
+
+    if !leaves.iter().any(|leaf| matches!(leaf, Type::Slice(_))) {
+        return Ok(None);
+    }
+
+    let mut members = Vec::new();
+    let mut values = Vec::new();
+    for leaf in leaves {
+        match leaf {
+            Type::Slice(slice) => {
+                values.extend(get_union_from_type(slice.inner, scope, type_context, classname)?.types.into_owned());
+            }
+            member => members.push(get_union_from_type(member, scope, type_context, classname)?),
+        }
+    }
+
+    // A class without type arguments (`\Generator` gets template defaults), an array or an iterable.
+    let is_plain = |parameters: &[TUnion]| parameters.iter().all(TUnion::from_template_default);
+    let may_take_value = |member: &TUnion| match member.types.as_ref() {
+        [TAtomic::Reference(TReference::Symbol { parameters, intersection_types: None, .. })] => {
+            parameters.as_deref().is_none_or(is_plain)
+        }
+        [TAtomic::Object(TObject::Named(named))] => {
+            named.get_type_parameters().is_none_or(is_plain) && !named.has_intersection_types()
+        }
+        [TAtomic::Array(_) | TAtomic::Iterable(_)] => true,
+        _ => false,
+    };
+    if !members.iter().any(may_take_value) {
+        return Ok(None);
+    }
+
+    Ok(Some(TIterableUnion::new(members, TUnion::from_vec(values))))
+}
+
 fn get_union_from_union_type(
     ttype: &Type<'_>,
     scope: &NamespaceScope,
@@ -93,6 +148,12 @@ fn get_union_from_union_type(
             variances: None,
             intersection_types: None,
         })));
+    }
+
+    // TypeNodeResolver::resolveUnionTypeNode(): `X[]` members may give another member their value type
+    // (`\Generator|Order[]` is `Generator&iterable<Order>`), which needs the codebase, so expansion decides it.
+    if let Some(iterable_union) = get_iterable_union(ttype, scope, type_context, classname)? {
+        return Ok(wrap_atomic(TAtomic::Derived(TDerived::IterableUnion(iterable_union))));
     }
 
     // Keep each binary reduction, not just its atoms: nullable operations preserve

@@ -588,6 +588,14 @@ pub(crate) fn expand_atomic(
                     expanded_types(expand_template_type(template_type, codebase, options), never_kind)
                 }
                 TDerived::Intersection(intersection) => expand_derived_intersection(intersection, codebase, options),
+                TDerived::IterableUnion(iterable_union) => {
+                    for member in iterable_union.get_members_mut() {
+                        expand_union(codebase, member, options);
+                    }
+                    expand_union(codebase, iterable_union.get_value_type_mut(), options);
+
+                    iterable_union.resolve(codebase)
+                }
             });
         }
         TAtomic::Iterable(iterable) => {

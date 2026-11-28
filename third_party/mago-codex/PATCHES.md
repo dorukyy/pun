@@ -1441,3 +1441,14 @@ return `Attribute<TMakeGet, TMakeSet>`, which PHPStan drops for the native `stat
 set: ...)` is the plain `Attribute` and accepted as any declared `Attribute<...>` (shipfastlabs/pun#152).
 `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunAttributeMakeTest.json` covers it against PHPStan 2.3.7 with
 Larastan 3.15.0.
+
+## A PHPDoc union's `X[]` members as the value type of its iterable members
+
+`ttype/builder.rs` `get_iterable_union()` and `ttype/atomic/derived/iterable_union.rs` (`TDerived::IterableUnion`, also
+in the display, populator, expander, comparator and template replacer): a PHPDoc union with `X[]` members and a
+member that is a class without type arguments, an array or an iterable is a deferred type that expansion resolves as
+[`TypeNodeResolver::resolveUnionTypeNode()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/PhpDoc/TypeNodeResolver.php#L620-L665)
+does: a member that is iterable, of a value type containing every `X`, takes `X` as its value type (an object becomes
+`Object&iterable<X>`), and `array<X>` stays only when no member does. Bare `\Generator` counts as a class without
+type arguments, as its parameters are template defaults. `@return \Generator|Order[]` iterated as `mixed`, not
+`Order` (shipfastlabs/pun#99). `crates/pun-analyse/tests/phpdoc_iterable_unions.rs` covers it against PHPStan 2.3.5.

@@ -616,6 +616,18 @@ fn resolve_derived<'ctx, 'arena, A>(
                 intersection.get_intersection_types_mut(),
             );
         }
+        TDerived::IterableUnion(iterable_union) => {
+            for member in iterable_union.get_members_mut() {
+                *member = resolve_union(context, invocation, template_result, parameters, member.clone());
+            }
+            *iterable_union.get_value_type_mut() = resolve_union(
+                context,
+                invocation,
+                template_result,
+                parameters,
+                iterable_union.get_value_type().clone(),
+            );
+        }
     }
 }
 
