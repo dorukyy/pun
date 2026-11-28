@@ -4664,3 +4664,12 @@ write (`usort($items, ...)`) goes through the same assignment. Other argument ex
 calls are still not remembered. `assertion.rs` `scrape_assertions()` and `formula.rs`
 `get_boolean_literal_comparison_formula()` keep such a call's own truthiness only when it asserts nothing else, so
 `!is_callable($v)` and `is_string($v) === false` still narrow `$v`.
+## Templates of the calling scope are not inferred by a call
+
+`invocation/template_inference.rs` `is_argument_template()`: a call binds no bound to a template of the calling scope
+(one in `Context::type_resolution_context`) that is not one of the callee's own templates. Such a template reaches a
+parameter type through the receiver: `callable($this)` of `Conditionable::when()` called on a `Builder<TRow>` is
+`callable(Builder<TRow>)`, and a closure taking a native `Builder $rows` (`Builder<Model>`) bound `TRow` to `Model`,
+so the `$this` branch of `when()`'s conditional return became `Builder<Model>` (shipfastlabs/pun#125). PHPStan types
+such a template with TemplateTypeArgumentStrategy, and TemplateTypeHelper::resolveTemplateTypes() never resolves an
+argument template. A recursive call still infers its own templates.

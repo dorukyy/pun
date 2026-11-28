@@ -41,6 +41,7 @@ use mago_codex::ttype::get_array_value_parameter;
 use mago_codex::ttype::get_iterable_parameters;
 use mago_codex::ttype::get_never;
 use mago_codex::ttype::get_specialized_template_type;
+use mago_codex::ttype::template::GenericTemplate;
 use mago_codex::ttype::template::TemplateResult;
 use mago_codex::ttype::template::definition_type_replacer::DefinitionReplacementOptions;
 use mago_codex::ttype::template::definition_type_replacer::insert_bound_type;
@@ -883,6 +884,11 @@ fn infer_templates_from_input_and_container_types<A>(
                                     template_result,
                                     generic_parameter.parameter_name,
                                     &generic_parameter.defining_entity,
+                                ) || is_argument_template(
+                                    context,
+                                    template_result,
+                                    generic_parameter.parameter_name,
+                                    &generic_parameter.defining_entity,
                                 ) {
                                     continue;
                                 }
@@ -1119,6 +1125,12 @@ fn infer_templates_from_input_and_container_types<A>(
 
         let should_add_bound =
             !is_bound_by_receiver(template_result, *template_parameter_name, &container_generic.defining_entity)
+                && !is_argument_template(
+                    context,
+                    template_result,
+                    *template_parameter_name,
+                    &container_generic.defining_entity,
+                )
                 && (!options.infer_only_if_new
                     || template_result
                         .lower_bounds
@@ -1543,6 +1555,25 @@ fn resolve_atomic_unbound_templates(atomic: &TAtomic) -> TAtomic {
         }
         _ => atomic.clone(),
     }
+}
+
+/// TemplateTypeArgumentStrategy: a template of the calling scope that a parameter type holds through the receiver
+/// (`callable($this)` on a `Builder<TRow>`) is an argument, which TemplateTypeHelper::resolveTemplateTypes() never
+/// resolves, so a call binds nothing to it. The callee's own templates are never arguments, even in a recursive call.
+fn is_argument_template<A>(
+    context: &Context<'_, '_, A>,
+    template_result: &TemplateResult,
+    name: Word,
+    defining_entity: &GenericParent,
+) -> bool
+where
+    A: Arena,
+{
+    let defined = |templates: Option<&Vec<GenericTemplate>>| {
+        templates.is_some_and(|templates| templates.iter().any(|t| t.defining_entity == *defining_entity))
+    };
+    defined(context.type_resolution_context.get_template_definition(name))
+        && !defined(template_result.template_types.get(&name))
 }
 
 fn is_bound_by_receiver(template_result: &TemplateResult, name: Word, defining_entity: &GenericParent) -> bool {
