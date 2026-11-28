@@ -504,6 +504,43 @@ fn unused_variables_are_reported() {
 }
 
 #[test]
+fn bleeding_edge_types_static_variables_from_their_usages() {
+    // #112. PHPStan 2.3.5 at level max (`--error-format=raw`) on the same file: no error with bleedingEdge.neon
+    // (featureToggles.staticVariablesFromUsages), the `mixed` return without it. A preset alone turns on rules gated
+    // by bleeding edge, not that typing.
+    let source = "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class Box\n{\n    public static function make(): self\n    {\n        return new self;\n    }\n}\n\nfunction box(): Box\n{\n    static $box;\n\n    return $box ??= Box::make();\n}\n";
+    for (bleeding_edge, want, want_code) in [
+        (true, Vec::new(), Some(0)),
+        (
+            false,
+            vec!["a.php:19:Function App\\box() should return App\\Box but returns mixed."],
+            Some(1),
+        ),
+    ] {
+        let d = project(
+            "analyse",
+            &format!("static-variables-{bleeding_edge}"),
+            &[
+                (
+                    "pun.toml",
+                    &format!(
+                        "[analyse]\npreset = \"max\"\npaths = [\"src\"]\nbleeding-edge = {bleeding_edge}\n"
+                    ),
+                ),
+                ("src/a.php", source),
+            ],
+        );
+        let (out, code) = run(&d, &[PUN, "analyse"], &["--format=raw"]);
+        let lines: Vec<&str> = out
+            .lines()
+            .map(|l| l.rsplit_once("/src/").unwrap().1)
+            .collect();
+        assert_eq!(lines, want, "bleeding-edge = {bleeding_edge}");
+        assert_eq!(code, want_code, "bleeding-edge = {bleeding_edge}");
+    }
+}
+
+#[test]
 fn identifiers_lint_owns_are_reported_too() {
     // PHPStan 2.3.6 at level 5 (`--error-format=raw`) on the same file. Lint rules own these identifiers (rules.md
     // O5) but see no types, so analyse still reports them.

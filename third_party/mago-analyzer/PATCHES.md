@@ -4683,3 +4683,16 @@ PHPDoc union with `X[]` members (see mago-codex's PATCHES.md, shipfastlabs/pun#9
 only a `false` `$preserve_keys` makes a list; a flag of unknown value keeps the iterator's key type. Pun registers
 the provider, so `iterator_to_array(\Generator|Order[], false)` is `list<Order>`, read from the intersection's
 `iterable<Order>` that template inference misses.
+## Static variables typed from their usages only with bleeding edge
+
+`settings.rs` `static_variables_from_usages`, `statement/static.rs` and `expression/binary/null_coalesce.rs`
+(`is_static_var`): a `static` statement's variables take the types inferred from their usages only with PHPStan's
+bleeding-edge `staticVariablesFromUsages` (Pun's bleeding-edge switch), and one without a default starts as `null`,
+as in
+[`StaticVariableHandler`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/StmtHandler/StaticVariableHandler.php);
+without it every `static` variable not typed by `@var` is `mixed`, default or not. `??` keeps a `static` variable's
+`mixed` only without it; with it the variable is coalesced as any other. A closure's by-reference captures, which
+the same inference types, are typed from their usages either way, as PHPStan's `processClosureScope()` does. `static $box; return $box ??=
+Box::make();` returned `mixed` with bleeding edge (shipfastlabs/pun#112). PHPStan's exclusions (generators, `$$name`,
+`extract()`, `include`, `eval`, by-reference and `global` variables keep `mixed`) are not ported.
+`crates/pun-analyse/tests/bleeding_edge_static_variables.rs` covers it against PHPStan 2.3.5.

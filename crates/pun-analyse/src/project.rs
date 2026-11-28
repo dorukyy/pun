@@ -55,6 +55,7 @@ bitflags::bitflags! {
         const REPORT_WRONG_PHP_DOC_TYPE_IN_VAR_TAG = 1 << 38;
         const REPORT_MAYBES_IN_METHOD_SIGNATURES = 1 << 39;
         const REPORT_STATIC_METHOD_SIGNATURES = 1 << 40;
+        const STATIC_VARIABLES_FROM_USAGES = 1 << 41;
     }
 }
 
@@ -525,6 +526,10 @@ impl Project {
             toggle("unresolvedTemplateArguments"),
         );
         options.set(
+            ProjectOptions::STATIC_VARIABLES_FROM_USAGES,
+            toggle("staticVariablesFromUsages"),
+        );
+        options.set(
             ProjectOptions::CHECK_UNINITIALIZED_PROPERTIES,
             flag("checkUninitializedProperties"),
         );
@@ -685,6 +690,7 @@ impl Project {
         options.set(ProjectOptions::UNUSED_PARAMETERS, false);
         options.set(ProjectOptions::NEW_ON_NON_OBJECT, false);
         options.set(ProjectOptions::UNRESOLVED_TEMPLATE_ARGUMENTS, false);
+        options.set(ProjectOptions::STATIC_VARIABLES_FROM_USAGES, false);
         options.set(ProjectOptions::CHECK_UNINITIALIZED_PROPERTIES, false);
         options.set(ProjectOptions::CHECK_MISSING_CALLABLE_SIGNATURE, false);
         options.set(ProjectOptions::DEPRECATION_RULES, false);

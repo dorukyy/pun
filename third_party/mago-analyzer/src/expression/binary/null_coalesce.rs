@@ -92,7 +92,12 @@ where
     let left_is_absent = get_variable_name(binary.lhs)
         .is_some_and(|name| block_context.variable_certainty(name).is_absent())
         || offset_is_absent(binary.lhs, artifacts);
-    let is_static_var = is_rooted_in_static_local(binary.lhs, &block_context.static_locals);
+    // Without bleeding edge's `staticVariablesFromUsages` a `static` variable is `mixed` and stays so; with it, it is
+    // an ordinary variable. A by-reference capture is typed from its usages either way.
+    let is_static_var = is_rooted_in_static_local(binary.lhs, &block_context.static_locals)
+        && !(context.settings.static_variables_from_usages
+            && get_root_expression_id(binary.lhs)
+                .is_some_and(|root| !block_context.references_to_external_scope.contains(&root)));
     let lhs_id = evaluated_offset_id(binary.lhs, context, block_context, artifacts);
     // Array refinement uses evaluated, coerced keys. ScopeOps::nodeKey instead
     // remembers the expression itself, for arrays as well as string receivers.

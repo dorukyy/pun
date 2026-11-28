@@ -379,6 +379,8 @@ fn analyse_observed(run: &Run<'_, '_>, observed: Observed<'_>) -> Inferred {
     settings.pollute_scope_with_always_iterable_foreach =
         switches.contains(Switches::POLLUTE_SCOPE_WITH_ALWAYS_ITERABLE_FOREACH);
     settings.pollute_scope_with_block = switches.contains(Switches::POLLUTE_SCOPE_WITH_BLOCK);
+    settings.static_variables_from_usages =
+        switches.contains(Switches::STATIC_VARIABLES_FROM_USAGES);
     settings.track_native_types = true;
     settings.track_variable_flow = observe_variables;
     settings.call_scope_observations = calls;

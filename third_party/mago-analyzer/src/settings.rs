@@ -84,6 +84,11 @@ pub struct Settings {
     /// function-like bodies (see [`crate::template_arguments`]). Defaults to `Off`.
     pub template_arguments: crate::template_arguments::TemplateArgumentMode,
 
+    /// PHPStan's bleeding-edge `featureToggles.staticVariablesFromUsages` (StaticVariableInference): the variables
+    /// of a `static` statement take the types their usages give them, starting from their default or `null`. Off,
+    /// they are `mixed`. Defaults to `false`.
+    pub static_variables_from_usages: bool,
+
     /// Find and report expressions whose results are not used (e.g., `$a + $b;`). Defaults to `false`.
     pub find_unused_expressions: bool,
 
@@ -493,6 +498,7 @@ impl Settings {
             phpdoc_union_resolver: None,
             mixin_receiver_binding: true,
             template_arguments: crate::template_arguments::TemplateArgumentMode::Off,
+            static_variables_from_usages: false,
             find_unused_expressions: true,
             find_unused_definitions: true,
             find_overly_wide_return_types: false,
