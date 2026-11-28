@@ -1459,3 +1459,15 @@ type arguments, as its parameters are template defaults. `@return \Generator|Ord
 same name, the declaration `function_likes` does not keep is kept by its span, so its body is analysed against its
 own signature, as PHPStan does, instead of being skipped (shipfastlabs/pun#194). Calls still resolve to the kept
 declaration. `crates/pun-analyse/tests/duplicate_functions.rs` covers it against PHPStan 2.3.5.
+## A trait before the class that uses it and that it requires
+
+`populator/sorter.rs` `visit()`: a `@phpstan-require-extends` or `@phpstan-require-implements` class that itself
+inherits the class-like being visited, through its parent class, used traits or parent interfaces (`inherits()`), is
+not visited from it. A trait `WidgetStates` marked `@phpstan-require-extends WidgetFactory` and used by
+`WidgetFactory` formed a cycle, and when the trait was visited first the factory was sorted before it and populated
+without the trait's methods. Which one came first followed the hash order of the classes to populate, so installing
+more packages could change it. The factory then did not list `shiny()`, so Larastan's factory extension lost the
+single-model state and typed `create()` after it as `Widget|Collection<int, Widget>`, not `Widget`
+(shipfastlabs/pun#94). The trait now always comes first.
+`crates/pun-analyse/tests/fixtures/larastan-types/Type/PunFactoryTraitStatesTest.json` covers it against PHPStan 2.3.7
+with Larastan 3.15.0.

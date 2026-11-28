@@ -134,6 +134,9 @@
 //! Type/PunRequireExtendsClassStringsTest.json (a class string narrowed by `is_a(..., true)` on a model and on an
 //! interface with `@phpstan-require-extends Model`) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level
 //! 8 in a Laravel 13.44.1 app.
+//! Type/PunFactoryTraitStatesTest.json (a factory state declared in a trait whose `@phpstan-require-extends` names
+//! the factory that uses it, eight such pairs so that some trait comes first in the population order) has its
+//! assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
