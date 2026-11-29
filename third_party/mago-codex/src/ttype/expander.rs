@@ -926,6 +926,7 @@ fn expand_global_reference(
 
 fn expand_object(object: &mut TObject, codebase: &CodebaseMetadata, options: &TypeExpansionOptions) {
     resolve_special_class_names(object, codebase, options);
+    resolve_special_intersection_members(object, codebase, options);
 
     let TObject::Named(named) = object else {
         return;
@@ -1121,6 +1122,58 @@ fn resolve_special_class_names(object: &mut TObject, codebase: &CodebaseMetadata
         SpecialClassName::None if named.is_static => resolve_static_type(named, was_this, true, codebase, options),
         SpecialClassName::None => {}
     }
+}
+
+/// Pun: resolves a `static`, `$this`, `self` or `parent` member of an intersection (`Model&static`), as PHPStan's
+/// `IntersectionType::traverse()` does, and flattens what it resolves to into the intersection: `Model&static` on a
+/// `Model&Publishable` receiver is `Model&Publishable`.
+fn resolve_special_intersection_members(
+    object: &mut TObject,
+    codebase: &CodebaseMetadata,
+    options: &TypeExpansionOptions,
+) {
+    let TObject::Named(named) = object else {
+        return;
+    };
+    let is_special = |member: &TAtomic| {
+        matches!(member, TAtomic::Object(TObject::Named(n))
+            if n.is_static || n.is_this || !matches!(classify_special_class_name(n.name.as_bytes()), SpecialClassName::None))
+    };
+    let Some(members) = named.intersection_types.as_mut().filter(|members| members.iter().any(is_special)) else {
+        return;
+    };
+    let mut resolved: Vec<TAtomic> = Vec::with_capacity(members.len());
+    for member in *std::mem::take(members) {
+        if !is_special(&member) {
+            resolved.push(member);
+            continue;
+        }
+        let TAtomic::Object(mut member) = member else {
+            continue;
+        };
+        resolve_special_class_names(&mut member, codebase, options);
+        let mut parts = vec![];
+        if let TObject::Named(n) = &mut member
+            && let Some(inner) = n.intersection_types.take()
+        {
+            parts.extend(*inner);
+        }
+        parts.insert(0, TAtomic::Object(member));
+        for part in parts {
+            let duplicate = |name: &[u8]| {
+                name.eq_ignore_ascii_case(named.name.as_bytes())
+                    || resolved.iter().any(|r| {
+                        matches!(r, TAtomic::Object(TObject::Named(r)) if r.name.as_bytes().eq_ignore_ascii_case(name))
+                    })
+            };
+            match &part {
+                TAtomic::Object(TObject::Named(n))
+                    if !n.is_static && !n.is_this && n.type_parameters.is_none() && duplicate(n.name.as_bytes()) => {}
+                _ => resolved.push(part),
+            }
+        }
+    }
+    named.intersection_types = (!resolved.is_empty()).then(|| Box::new(resolved));
 }
 
 /// Resolves a `static` or `$this` type to a named object using the static class type from options.

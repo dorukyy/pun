@@ -1498,3 +1498,14 @@ optional one, and any other string drops it (with no property left, the shape is
 `object{TAccessor: Membership}` (shipfastlabs/pun#148). A renamed key's place in the shape follows Mago's word order,
 not the written order. `crates/pun-analyse/tests/object_shape_template_keys.rs` covers it against PHPStan 2.3.7 and
 Larastan 3.15.0.
+
+## `static` inside an intersection
+
+`ttype/expander.rs` `expand_object()` calls `resolve_special_intersection_members()`, which resolves a `static`,
+`$this`, `self` or `parent` member of an intersection (`Model&static`) against the expansion options, as
+PHPStan's `IntersectionType::traverse()` does, and flattens what it resolves to into the intersection without
+repeating a class already there. Before, only the intersection's first member was resolved, so an interface method
+returning `Builder<Model&static>` called on `class-string<Model&Publishable>` gave
+`Builder<Model&static(Publishable)>`, not `Builder<Model&Publishable>` (shipfastlabs/pun#196).
+`crates/pun-analyse/tests/fixtures/larastan-types/Type/PunIntersectedStaticTest.json` covers it against PHPStan 2.3.7
+with Larastan 3.15.0.
