@@ -188,8 +188,6 @@
 5 Methods/CallMethodsRuleTest::testDynamicCall
 5 Methods/CallMethodsRuleTest::testEnums
 5 Methods/CallMethodsRuleTest::testGenericVariance
-5 Methods/CallMethodsRuleTest::testIterables#0
-5 Methods/CallMethodsRuleTest::testIterables#1
 5 Methods/CallMethodsRuleTest::testNegatedInstanceof
 5 Methods/CallMethodsRuleTest::testNewInstanceArgsIssue8679
 5 Methods/CallMethodsRuleTest::testObjectShapes
@@ -244,8 +242,6 @@
 9 Methods/CallMethodsRuleTest::testGenericVariance
 9 Methods/CallMethodsRuleTest::testGenericsInferCollection
 9 Methods/CallMethodsRuleTest::testGenericsInferCollectionLevel8
-9 Methods/CallMethodsRuleTest::testIterables#0
-9 Methods/CallMethodsRuleTest::testIterables#1
 9 Methods/CallMethodsRuleTest::testNegatedInstanceof
 9 Methods/CallMethodsRuleTest::testNewInstanceArgsIssue8679
 9 Methods/CallMethodsRuleTest::testObjectShapes
