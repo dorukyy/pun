@@ -325,6 +325,12 @@ fn conjunction_holders<'ctx, A: Arena>(
         // of several entries, which is not built here.
         let [guard] = conditions.as_slice() else { return };
         let Some(guard_type) = guard_scope.locals.get(guard) else { return };
+        // ConditionalExpressionHolderRecipe::evaluate() drops a condition that leaves its expression's type as it
+        // was (`$count` stays mixed while `!is_numeric($count) || ...` is true): such a guard would hold for every
+        // value, and the holder would narrow the target whichever side of the conjunction was false (#202).
+        if left.locals.get(guard).is_some_and(|before| before == guard_type) {
+            return;
+        }
         for target in targets.iter().filter(|target| *target != guard) {
             if let Some(target_type) = target_scope.locals.get(target) {
                 state.add_expression_condition(*guard, Rc::clone(guard_type), *target, Rc::clone(target_type));

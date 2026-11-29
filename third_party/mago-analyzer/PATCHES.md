@@ -4712,3 +4712,12 @@ analyses its body with its own metadata from mago-codex's `shadowed_functions` i
 `reconciler/assertion_reconciler.rs` and `external/protocol.rs` build their `TObjectWithProperties` with an empty
 `template_keys`, the field mago-codex's "Object shape keys that name a template" patch adds (shipfastlabs/pun#148):
 an intersected shape and a decoded one carry no keys that name a template.
+
+## Conjunction holders drop a no-op guard
+
+`utils/conditional.rs` `conjunction_holders()`: a holder is not built when its guard's type after its side is true is
+the type it had before (`$count` stays `mixed` while `!is_numeric($count) || ...` is true), as
+ConditionalExpressionHolderRecipe::evaluate() drops a condition that does not change its expression's type. Such a
+guard held on every path, so after a false `(A || B) && (C || D)` the holder narrowed the other group as if it were
+false too (shipfastlabs/pun#202). `crates/pun-analyse/tests/conjunction_falsey_disjunctions.rs` covers it against
+PHPStan 2.3.5.
