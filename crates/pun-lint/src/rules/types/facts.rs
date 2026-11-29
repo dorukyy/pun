@@ -1331,7 +1331,27 @@ fn build(ctx: &Context<'_>, dead_code: bool) -> Rc<Facts> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     note_project_read();
     if let Some(build) = pending.take() {
-        set_project_codebase(Some(build()));
+        // A panic here would leave the scan taken and never set, with every later file linted without the project
+        // and cached as if it had been: it stops here, is named, and counts as a note (no file reading the project
+        // is cached by this run).
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)) {
+            Ok(project) => set_project_codebase(Some(project)),
+            Err(panic) => {
+                note_stderr();
+                let message = (panic.downcast_ref::<&str>().map(ToString::to_string))
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                #[expect(
+                    clippy::print_stderr,
+                    reason = "a contained panic has no other channel to the user"
+                )]
+                {
+                    eprintln!(
+                        "pun: the project scan panicked, so the lint rules that read other files see only the file they check: {message}"
+                    );
+                }
+            }
+        }
     }
     drop(pending);
     let project = PROJECT

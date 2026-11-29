@@ -67,3 +67,26 @@ Install: fingerprint fresh? → forget → verify → compare(installed.json, lo
 ## Fix order
 
 B1, then R1, then C2, then B2. The P3 items are cheap, but none is urgent.
+
+## Status (2026-11-29, same day)
+
+Fixed on main:
+
+- **B1:** a partial `--generate-baseline` keeps the other files' entries (`Baseline::keeping`, `baseline::previous`).
+- **B2:** the unmatched count covers only the files the run checked (`Scope`).
+- **B3:** duplicate entries add up their counts.
+- **B4:** generated files (baselines, reports) are swapped in through temp+rename when the target is a regular file (`swap_in`).
+- **R1:** a failed write still saves the cache for the other files and names the files already fixed before the error. Pint's error output is unchanged.
+- **R2 and W1:** `replace` re-reads the file before swapping. If the file changed since it was read, it isn't written and the file gets an error.
+- **C1:** `save` re-reads the cache under a lock on `<file>.lock` and merges.
+- **C2:** a scan panic is caught and named, and counts as a note, so no file that reads the project is cached by that run.
+- **W2:** the watcher starts before the first run.
+- **W3:** `done` holds the digest of what each run read or wrote (`FileResult::settled`), not a re-hash taken afterwards.
+- **P1:** the message now says vendor/ may be partly updated. A failed restore no longer hides the install error. A plain update that fails says so too.
+- **P2:** the manifest is checked against its original before it is written.
+- **P3:** linking from the store retries when the entry is set aside. Installs into one project take a lock in the temp dir, waiting up to 2 minutes.
+
+Not changed:
+
+- **R3:** `--fix --test` is a deliberate preview mode (tests/cache.rs:116).
+- **C3:** this was already correct, because a mismatch always misses the cache.

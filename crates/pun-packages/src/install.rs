@@ -121,6 +121,8 @@ pub fn install(
 ) -> Result<Report> {
     let dir =
         std::fs::canonicalize(base).with_context(|| format!("can't open {}", base.display()))?;
+    // Two installs into one vendor/ would remove and rename each other's package directories.
+    let _lock = project_lock(&dir);
     let dir_str = dir.to_string_lossy().into_owned();
     let project = Project {
         dirs: dirs(&dir_str, manifest),
@@ -242,6 +244,8 @@ pub fn dump_autoload(
 ) -> Result<DumpReport> {
     let dir =
         std::fs::canonicalize(base).with_context(|| format!("can't open {}", base.display()))?;
+    // Two installs into one vendor/ would remove and rename each other's package directories.
+    let _lock = project_lock(&dir);
     let dir_str = dir.to_string_lossy().into_owned();
     let project = Project {
         dirs: dirs(&dir_str, manifest),
@@ -1026,6 +1030,35 @@ fn place(
             bail!("it has no dist archive, and installing from {kind} sources is not supported yet")
         }
     }
+}
+
+/// An exclusive lock for installing into the project at `dir`, held while the guard lives: a file in the temporary
+/// directory named by the project's path, so vendor/ holds nothing of Pun's. None when it can't be taken in two
+/// minutes.
+fn project_lock(dir: &Path) -> Option<std::fs::File> {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(dir.as_os_str().as_encoded_bytes());
+    let name = digest[..8].iter().fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+        s
+    });
+    let file = std::env::temp_dir().join(format!("pun-install-{name}.lock"));
+    let lock = (std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false))
+    .open(file)
+    .ok()?;
+    // Waits, but not forever: a script of this install that runs another install would otherwise never finish.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while lock.try_lock().is_err() {
+        if std::time::Instant::now() > until {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Some(lock)
 }
 
 fn remove_file(path: &Path) -> std::io::Result<()> {

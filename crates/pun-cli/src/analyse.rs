@@ -123,6 +123,8 @@ pub(crate) struct Analysed {
     pub(crate) unmatched_baseline: usize,
     /// `@pun-ignore` comments without a rule ID, as problems (`ignore-comment`).
     pub(crate) malformed: Vec<Problem>,
+    /// The files analysed when paths narrowed the run, else `None` (the whole project).
+    pub(crate) scope: baseline::Scope,
 }
 
 /// The syntax errors the engine did not report. It translates few of them into PHPParser's wording, and would
@@ -302,6 +304,7 @@ pub(crate) fn analyse(cfg: &Config, paths: &[PathBuf], use_baseline: bool) -> Re
         libmimalloc_sys::mi_option_set(15, 100);
         libmimalloc_sys::mi_collect(true);
     }
+    let configured_by_cli = paths.is_empty();
     let files = crate::finder::files(cfg, Some(Command::Analyse), paths)?;
     let count = files.len();
     let configured: Vec<PathBuf> = if paths.is_empty() {
@@ -330,6 +333,12 @@ pub(crate) fn analyse(cfg: &Config, paths: &[PathBuf], use_baseline: bool) -> Re
     let analysed_files: std::collections::HashSet<String> = (project.analysed.iter())
         .map(|p| normalize_path(&p.to_string_lossy()))
         .collect();
+    // Paths given: the run speaks only for the files it analysed (a baseline's other entries aren't stale).
+    let scope: baseline::Scope = (!configured_by_cli).then(|| {
+        (analysed_files.iter())
+            .map(|f| relative(&cfg.root, Path::new(f)).replace('\\', "/"))
+            .collect()
+    });
     let mut findings: Vec<Finding> = (errors.into_iter())
         .map(|e| {
             let rule = rule_of_identifier(&e.identifier)
@@ -376,7 +385,7 @@ pub(crate) fn analyse(cfg: &Config, paths: &[PathBuf], use_baseline: bool) -> Re
         && let Some(path) = &cfg.analyse.baseline
     {
         let b = baseline::Baseline::read(&cfg.root.join(path), baseline::Kind::Analyse)?;
-        unmatched_baseline = b.filter(&mut findings);
+        unmatched_baseline = b.filter(&mut findings, scope.as_ref());
     }
     Ok(Analysed {
         findings,
@@ -384,6 +393,7 @@ pub(crate) fn analyse(cfg: &Config, paths: &[PathBuf], use_baseline: bool) -> Re
         files: count,
         unmatched_baseline,
         malformed,
+        scope,
     })
 }
 
@@ -605,7 +615,10 @@ fn generate_baseline(
     let b = baseline::Baseline::of(
         (analysed.findings.iter()).map(|f| (f.rel.as_str(), f.rule.as_str(), f.message.as_str())),
     );
-    b.write(&cfg.root.join(&path), baseline::Kind::Analyse)?;
+    let file = cfg.root.join(&path);
+    let old = baseline::previous(&file, baseline::Kind::Analyse, analysed.scope.as_ref())?;
+    b.keeping(old, analysed.scope.as_ref())
+        .write(&file, baseline::Kind::Analyse)?;
     let n = analysed.findings.len();
     let errors = agent::count(n, "error");
     let shown = path.display();

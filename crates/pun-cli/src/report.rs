@@ -34,6 +34,9 @@ pub(crate) struct FileResult {
     pub(crate) problems: Vec<Problem>,
     pub(crate) source: String,
     pub(crate) warned: Vec<&'static str>,
+    /// The digest of the content the run left on disk (what it read, or what it wrote), when it checked the file
+    /// through: `pun format --watch` skips the events of that content.
+    pub(crate) settled: Option<crate::cache::Digest>,
 }
 
 impl FileResult {
@@ -49,6 +52,7 @@ impl FileResult {
             problems: vec![],
             source: String::new(),
             warned: vec![],
+            settled: None,
         }
     }
 

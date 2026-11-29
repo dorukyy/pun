@@ -125,7 +125,19 @@ impl Store {
             let _ = std::fs::remove_dir_all(&tmp);
             std::fs::create_dir(&tmp)?;
             self.fill(&entry, fill)?;
-            if let Err(e) = self.link_tree(&entry, &tmp, None) {
+            // Another install sharing the store may set the entry aside (it found it stale) while this one links
+            // it; it stores an equal entry right after, so linking again picks that one up.
+            let mut linked = self.link_tree(&entry, &tmp, None);
+            for attempt in 1..=3 {
+                if linked.is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50 << attempt));
+                let _ = std::fs::remove_dir_all(&tmp);
+                std::fs::create_dir(&tmp)?;
+                linked = self.link_tree(&entry, &tmp, None);
+            }
+            if let Err(e) = linked {
                 let _ = std::fs::remove_dir_all(&tmp);
                 return Err(e.into());
             }

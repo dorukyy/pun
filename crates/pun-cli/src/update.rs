@@ -268,6 +268,15 @@ fn finish(
     let lock_path = project.root.join(lock_file);
     let lock_backup = std::fs::read_to_string(&lock_path).ok();
     if let Some(e) = &edit {
+        // Resolving takes a while: a manifest edited meanwhile is the user's, not one to overwrite (or to put back
+        // over on a failed install).
+        let now = std::fs::read_to_string(&e.path).ok();
+        if now != e.original && now.as_deref() != Some(e.text.as_str()) {
+            anyhow::bail!(
+                "{} changed while the packages were being resolved; nothing was written, so run the command again",
+                e.path.display()
+            );
+        }
         write(&e.path, &e.text)?;
     }
     write(&lock_path, &lock.to_composer_lock())?;
@@ -285,11 +294,23 @@ fn finish(
     if let Some(e) = edit
         && !matches!(result, Ok(Exit::Success))
     {
-        restore(&e.path, e.original.as_deref())?;
-        restore(&lock_path, lock_backup.as_deref())?;
+        let name = e.path.file_name().unwrap_or_default().to_string_lossy();
+        // The install's own error comes first: a failed restore is named beside it, not in its place.
+        let restored = (restore(&e.path, e.original.as_deref()))
+            .and_then(|()| restore(&lock_path, lock_backup.as_deref()));
+        if let Err(r) = restored {
+            eprintln!(
+                "The install failed, and putting {name} and {lock_file} back failed too: {r:#}"
+            );
+            return result;
+        }
+        // The packages already placed stay: vendor/ is between the two locks until `pun install` runs again.
         eprintln!(
-            "The install failed, so {} and {lock_file} are back as they were",
-            e.path.file_name().unwrap_or_default().to_string_lossy()
+            "The install failed, so {name} and {lock_file} are back as they were; vendor/ may be partly updated, so run `pun install` to match it to {lock_file} again"
+        );
+    } else if !plan.resolve.no_install && !matches!(result, Ok(Exit::Success)) {
+        eprintln!(
+            "The install failed after {lock_file} was written; vendor/ may be partly updated, so run `pun install` to finish it"
         );
     }
     project.lock = Some(lock);
