@@ -4731,15 +4731,6 @@ guard held on every path, so after a false `(A || B) && (C || D)` the holder nar
 false too (shipfastlabs/pun#202). `crates/pun-analyse/tests/conjunction_falsey_disjunctions.rs` covers it against
 PHPStan 2.3.5.
 
-## A property PHPDoc type outside its native type
-
-`resolver/property.rs` `DeclaredProperty::declared_type_impl()` and `object_phpdoc_outside_native()`: a property's
-PHPDoc type that is not a subtype of its named-object/null native type is ignored for the native type, as
-TypehintHelper::decideType() does (`@var null|Collection<TaxBreakdown>` on `?TaxBreakdown` reads and writes as
-`TaxBreakdown|null`, shipfastlabs/pun#198). It is bounded, as the parameter clamp in
-`statement/function_like/mod.rs` is, to object PHPDoc types, where the comparator agrees with isSuperTypeOf().
-`crates/pun-analyse/tests/phpdoc_outside_native.rs` covers it against PHPStan 2.3.5.
-
 ## Loop passes keep only the entry's conditional holders
 
 `statement/loop/mod.rs` analyzes each later pass of a loop body from the previous pass's end, and
@@ -4751,3 +4742,28 @@ pass's else branch applied again, so `$depth` stayed 0 and `$piece === ')' && $d
 assigns its value once, before the passes, so the holder survived every pass; a guard the loop never assigns kept it
 too. The foreach's own key-value holders come from the entry and stay.
 `crates/pun-analyse/tests/foreach_iteration_conditions.rs` covers it against PHPStan 2.3.5.
+
+## A property's PHPDoc type that does not fit its native type
+
+`resolver/property.rs` `decide_property_type()`: a real property's PHPDoc type governs its reads and writes only when
+it is a subtype of the native type, after null is removed from the PHPDoc type of a property whose native type cannot
+hold it; otherwise the native type does, as PHPStan's
+[`TypehintHelper::decideType()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Type/TypehintHelper.php#L78)
+decides. It replaces `object_phpdoc_outside_native()`, which did so only for object PHPDoc types on a named-object
+native type. Upstream fell back to the native type only for a few shapes (a native object type with no object in the
+PHPDoc type, a native `void` or `array`), so Lunar's `/** @var null|Collection<TaxBreakdown> */ public ?TaxBreakdown
+$taxBreakdown` read as the collection, also right after a `TaxBreakdown` was assigned (shipfastlabs/pun#198). As in
+`decideType()`, null is also removed from the bound of a PHPDoc that is a lone template, through a chain of templates
+(`TypeCombinator::containsNull()`), an explicit PHPDoc `never` governs, a PHPDoc that was only `null` (also `T of null`)
+gives the native type, and the PHPDoc
+governs when both types are callable (callables, callable strings, arrays with a callable conjunct, `Closure`, objects
+whose class has `__invoke`). The comparison resolves a template to its bound (the comparator does), resolves a native
+`parent` in the declaring class first, and rejects an integer (alone, in `numeric` or as a template bound) where only a
+float is native, a coercion the comparator accepts and `FloatType::isSuperTypeOf()` does not (`fits_native()`). `DeclaredProperty::declared_type_impl()` and
+`resolver/static_property.rs` `find_static_property_in_class()` use it. A PHPDoc type with aliases, references, conditional or derived types
+still governs uncompared, and so does one on a native `parent` that has no parent class where it is declared (a
+trait). Not ported: PHPStan's widening of a native union with its members that do not overlap the PHPDoc type (`/**
+@var int */ public int|string $x` reads as `int|string`), a PHPDoc `callable-array` on a native callable, which
+Mago builds as a list shape without the callable conjunct, and a template bounded by `null` inside a union (`T of
+string|TNull`, `TNull of null`), which `containsNull()` counts as null member by member.
+`crates/pun-analyse/tests/property_phpdoc_native.rs` and `phpdoc_outside_native.rs` cover it against PHPStan 2.3.5.

@@ -193,6 +193,7 @@ mod property_exists_fetch;
 mod property_initialization;
 mod property_initialization_bridge;
 mod property_initialization_called_methods;
+mod property_phpdoc_native;
 mod property_receiver_settings;
 mod range;
 mod receiver_invalidation;

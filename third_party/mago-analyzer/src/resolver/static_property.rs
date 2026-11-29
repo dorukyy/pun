@@ -26,6 +26,7 @@ use crate::resolver::class_name::report_non_existent_class_like;
 use crate::resolver::class_name::resolve_classnames_from_expression;
 use crate::resolver::property::PropertyResolutionResult;
 use crate::resolver::property::ResolvedProperty;
+use crate::resolver::property::decide_property_type;
 use crate::resolver::property::report_deprecated_property;
 use crate::utils::expression::get_block_expression_id;
 use crate::utils::expression::get_variable_id;
@@ -331,7 +332,13 @@ where
     }
 
     let mut property_type =
-        property_metadata.type_metadata.as_ref().map_or_else(get_mixed, |metadata| metadata.type_union.clone());
+        decide_property_type(
+            context.codebase,
+            property_metadata.type_metadata.as_ref(),
+            property_metadata,
+            declaring_class_id,
+        )
+        .into_owned();
 
     expander::expand_union(
         context.codebase,
