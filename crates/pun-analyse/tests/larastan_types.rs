@@ -143,6 +143,10 @@
 //! Type/PunIntersectedStaticTest.json (an interface's static methods returning `Model&static` inside `Builder` and
 //! `list`, called on `class-string<Model&Publishable>`, a `Model&Publishable` object and `class-string<Base&Plain>`) has
 //! its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRequiredModelNarrowingTest.json (a `?Model` narrowed by an interface with `@phpstan-require-extends Model`
+//! in a negated `||` condition, then `$record::query()->find()`, beside an interface without the tag and a
+//! `Model&Labelled` parameter) has its assertions and error from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
+//! Laravel 13.44.1 app.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
