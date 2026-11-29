@@ -4721,3 +4721,12 @@ ConditionalExpressionHolderRecipe::evaluate() drops a condition that does not ch
 guard held on every path, so after a false `(A || B) && (C || D)` the holder narrowed the other group as if it were
 false too (shipfastlabs/pun#202). `crates/pun-analyse/tests/conjunction_falsey_disjunctions.rs` covers it against
 PHPStan 2.3.5.
+
+## A property PHPDoc type outside its native type
+
+`resolver/property.rs` `DeclaredProperty::declared_type_impl()` and `object_phpdoc_outside_native()`: a property's
+PHPDoc type that is not a subtype of its named-object/null native type is ignored for the native type, as
+TypehintHelper::decideType() does (`@var null|Collection<TaxBreakdown>` on `?TaxBreakdown` reads and writes as
+`TaxBreakdown|null`, shipfastlabs/pun#198). It is bounded, as the parameter clamp in
+`statement/function_like/mod.rs` is, to object PHPDoc types, where the comparator agrees with isSuperTypeOf().
+`crates/pun-analyse/tests/phpdoc_outside_native.rs` covers it against PHPStan 2.3.5.

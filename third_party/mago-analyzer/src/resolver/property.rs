@@ -788,7 +788,8 @@ impl DeclaredProperty<'_> {
                     && !docblock_meta.type_union.is_array()
                     && !docblock_meta.type_union.is_list()
                     && !docblock_meta.type_union.has_iterable()
-                    && !docblock_meta.type_union.has_mixed()))
+                    && !docblock_meta.type_union.has_mixed())
+                || object_phpdoc_outside_native(codebase, &docblock_meta.type_union, &native_meta.type_union))
         {
             Some(native_meta)
         } else {
@@ -797,6 +798,36 @@ impl DeclaredProperty<'_> {
 
         effective_metadata.map(|tm| Cow::Borrowed(&tm.type_union)).unwrap_or_else(|| Cow::Owned(get_mixed()))
     }
+}
+
+/// TypehintHelper::decideType() for a property: a PHPDoc type that is not a subtype of the native type (`@var
+/// null|Collection<TaxBreakdown>` on `?TaxBreakdown`) is ignored for the native one. Bounded, as for parameters, to
+/// named-object/null declarations and object PHPDoc types, where the comparator agrees with PHPStan's isSuperTypeOf().
+fn object_phpdoc_outside_native(codebase: &CodebaseMetadata, docblock: &TUnion, native: &TUnion) -> bool {
+    let single = native.types.iter().filter(|atomic| !atomic.is_null()).count() == 1;
+    let native_objects = native.types.iter().all(|atomic| {
+        atomic.is_null()
+            || matches!(atomic, TAtomic::Object(TObject::Named(object))
+                if object.intersection_types.is_none()
+                    && (single
+                        || codebase.get_class_like_by_name(object.name).is_some_and(|class| class.kind.is_class())))
+    });
+    if !native_objects
+        || !docblock
+            .types
+            .iter()
+            .all(|atomic| matches!(atomic, TAtomic::Object(TObject::Named(_) | TObject::Any) | TAtomic::Null | TAtomic::Mixed(_)))
+    {
+        return false;
+    }
+    let documented = if native.has_null() { docblock.clone() } else { docblock.remove_null() };
+    !documented.is_never()
+        && !union_comparator::is_contained_by_with_erased_template_arguments(
+            codebase,
+            &documented,
+            native,
+            &mut ComparisonResult::default(),
+        )
 }
 
 /// Resolves which declaration governs an access to `$obj->prop` (or `Class::$prop` with
