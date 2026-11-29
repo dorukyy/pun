@@ -137,6 +137,9 @@
 //! Type/PunFactoryTraitStatesTest.json (a factory state declared in a trait whose `@phpstan-require-extends` names
 //! the factory that uses it, eight such pairs so that some trait comes first in the population order) has its
 //! assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRawCollectionKeysTest.json (`new Collection($raw->all())` on a `Collection` without generics returned as
+//! `Collection<string, mixed>`: the benevolent `(int|string)` key of a template replaced alone) has its assertions and
+//! errors from PHPStan 2.3.1 with Larastan 3.13.0 at level 8 in a Laravel 13.35 app.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

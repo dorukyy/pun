@@ -69,7 +69,20 @@ pub fn replace_with_polarity(
             template_result,
             polarity,
         )
-        .map_or_else(|| union.clone(), |replacement| union.clone_with_union(replacement));
+        .map_or_else(
+            || union.clone(),
+            |replacement| {
+                // Pun: a template replaced by a benevolent union (Pun's two ignore flags) stays benevolent, as
+                // TemplateTypeHelper::resolveTemplateTypes() returns the BenevolentUnionType itself
+                let benevolent = replacement.ignore_nullable_issues() && replacement.ignore_falsable_issues();
+                let mut replaced = union.clone_with_union(replacement);
+                if benevolent {
+                    replaced.set_ignore_nullable_issues(true);
+                    replaced.set_ignore_falsable_issues(true);
+                }
+                replaced
+            },
+        );
     }
 
     let mut new_types = Vec::with_capacity(union.types.len());
@@ -294,6 +307,15 @@ fn replace_template_parameter(
 /// template is replaced, a scalar, bool, float or null key is the array key PHP casts it to.
 fn to_array_key(key: &TUnion) -> TUnion {
     use crate::ttype::atomic::scalar::TScalar;
+    // Pun: ArrayType::__construct() turns a benevolent `(int|string)` key into the array-key alias it stands for
+    if key.ignore_nullable_issues()
+        && key.ignore_falsable_issues()
+        && key.types.len() == 2
+        && key.types.contains(&TAtomic::Scalar(TScalar::int()))
+        && key.types.contains(&TAtomic::Scalar(TScalar::string()))
+    {
+        return key.clone_with_types(vec![TAtomic::Scalar(TScalar::ArrayKey)]);
+    }
     if !key.types.iter().any(|t| matches!(t, TAtomic::Null | TAtomic::Scalar(TScalar::Generic | TScalar::Bool(_) | TScalar::Float(_)))) {
         return key.clone();
     }

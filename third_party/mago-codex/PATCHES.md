@@ -1256,6 +1256,15 @@ union (`array-key`) and the result has only that union's members (`TKey|int`), t
 TypeCombinator::union() keeps a BenevolentUnionType that absorbs the other members, so the key of
 `Collection<TKey|int, ...>` prints `(int|string)`.
 
+A union that is one template alone (the `TKey` of `array<TKey, TValue>`) takes the benevolent flags of its
+replacement too, while keeping its own other flags: upstream's `clone_with_union()` kept only the template union's
+flags. `to_array_key()` then turns a benevolent `int|string` array key into the `array-key` alias, as
+ArrayType::__construct() turns the benevolent `(int|string)` into the mixed key it stands for. Without both,
+`Collection<(int|string), mixed>::all()` returned `array<int|string, mixed>`, `new Collection(collect()->all())`
+became `Collection<int|string, mixed>` instead of PHPStan's `Collection<(int|string), mixed>`, and
+`Collection<string, mixed>` rejected it. `pun-analyse/tests/fixtures/larastan-types/Type/PunRawCollectionKeysTest.json`
+covers it (issue #200).
+
 ## Duplicate declarations in two files
 
 `metadata/mod.rs` `should_replace_metadata()`: when two equally trusted declarations of one symbol come from different
