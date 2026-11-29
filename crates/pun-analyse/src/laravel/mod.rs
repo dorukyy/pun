@@ -1,4 +1,5 @@
 mod collections;
+mod inflector;
 mod schema;
 mod sql;
 mod strings;

@@ -148,3 +148,16 @@ function probe_arrow_functions(Models\ArrowThing $arrow, Models\ClosureThing $cl
     \PHPStan\dumpType($closure->author);
     \PHPStan\dumpType($closure->not_blueprint);
 }
+
+/** Models whose table name Str::pluralStudly() takes from doctrine/inflector's irregular and uncountable words. */
+function probe_inflected_table_names(
+    Models\Analysis $analysis,
+    Models\Progress $progress,
+    Models\Person $person,
+    Models\UserStatus $status,
+): void {
+    \PHPStan\dumpType($analysis->name);
+    \PHPStan\dumpType($progress->name);
+    \PHPStan\dumpType($person->name);
+    \PHPStan\dumpType($status->name);
+}
