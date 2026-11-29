@@ -6,7 +6,7 @@ mod collectors;
 mod config;
 mod console;
 mod dispatch;
-mod extensions;
+pub(super) mod extensions;
 mod factories;
 mod forwards;
 mod helpers;
