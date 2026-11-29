@@ -1068,6 +1068,7 @@ where
             }
 
             continue_context.clauses.clone_from(&pre_loop_context.clauses);
+            continue_context.forget_iteration_conditions(&pre_loop_context);
             continue_context
                 .parent_conflicting_clause_variables
                 .clone_from(&pre_loop_context.parent_conflicting_clause_variables);
@@ -1196,6 +1197,7 @@ where
                 }
 
                 continue_context.clauses.clone_from(&pre_loop_context.clauses);
+                continue_context.forget_iteration_conditions(&pre_loop_context);
 
                 clean_nodes(statements, artifacts);
 
