@@ -147,6 +147,10 @@
 //! in a negated `||` condition, then `$record::query()->find()`, beside an interface without the tag and a
 //! `Model&Labelled` parameter) has its assertions and error from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
 //! Laravel 13.44.1 app.
+//! Type/PunProtectedModelPropertiesTest.json (a relation, a `@property` tag and a migration column named like one of
+//! Model's protected properties, read from outside the model, beside a protected property of a plain class and one
+//! with no magic counterpart) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
+//! Laravel 13.44.1 app, with the column's model autoloadable there (root/tests/application's `pun_modules` migration).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

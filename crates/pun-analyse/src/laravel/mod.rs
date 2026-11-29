@@ -17,6 +17,7 @@ use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::expander::{StaticClassType, TypeExpansionOptions, expand_union};
 use mago_codex::ttype::union::TUnion;
 use mago_codex::ttype::*;
+use mago_codex::visibility::Visibility;
 use mago_database::file::FileType;
 use mago_names::ResolvedNames;
 use mago_names::resolver::NameResolver;
@@ -1104,11 +1105,28 @@ impl ExpressionHook for ModelAttributes {
                     let mixin = mixin_model(context.codebase(), n, &dollar);
                     let n = mixin.as_ref().unwrap_or(n);
                     let class = n.name.as_bytes();
-                    let declared = context
-                        .codebase()
-                        .get_declaring_property(class, dollar.as_bytes())
-                        .is_some()
-                        || context.codebase().get_class_like(class).is_some_and(|c| {
+                    let codebase = context.codebase();
+                    let scope = context.current_class_name();
+                    let native = codebase.get_declaring_property_class(class, dollar.as_bytes());
+                    // ClassReflection::getInstanceProperty(): a native property the scope cannot read leaves the
+                    // read to the extensions' magic property (a relation `changes` beside Model's protected
+                    // `$changes`)
+                    let readable = native.is_some_and(|d| {
+                        (codebase.get_class_like(d.as_bytes()))
+                            .and_then(|k| k.properties.get(&Word::new(dollar.as_bytes())))
+                            .is_some_and(|p| match p.read_visibility {
+                                Visibility::Public => true,
+                                Visibility::Private => scope.is_some_and(|s| {
+                                    s.as_bytes().eq_ignore_ascii_case(d.as_bytes())
+                                }),
+                                Visibility::Protected => scope.is_some_and(|s| {
+                                    codebase.is_instance_of(s.as_bytes(), d.as_bytes())
+                                        || codebase.is_instance_of(d.as_bytes(), s.as_bytes())
+                                }),
+                            })
+                    });
+                    let declared = readable
+                        || (codebase.get_class_like(class)).is_some_and(|c| {
                             c.magic_property_ids
                                 .contains_key(&Word::new(dollar.as_bytes()))
                         });
@@ -1136,7 +1154,8 @@ impl ExpressionHook for ModelAttributes {
                         {
                             match collections::relation_property(context.codebase(), n, &name) {
                                 Some(ty) => ty,
-                                None if n.intersection_types.is_none()
+                                None if native.is_none()
+                                    && n.intersection_types.is_none()
                                     && context.get_expression_type(expr).is_some_and(|t| t.is_mixed())
                                     && !context.block_context().flags.inside_assignment()
                                     && context.codebase().get_class_like(class).is_some_and(|k| {
