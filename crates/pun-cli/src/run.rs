@@ -259,21 +259,10 @@ pub(crate) fn stage_settling(
         }
     }
     if let Some(e) = failed {
-        // The other files' work stands: what they wrote is on disk, so the cache keeps their results and the run
-        // names them beside the error instead of leaving them unreported.
+        // The other files' work stands: what they wrote is on disk, so the cache keeps their results. The error
+        // alone is printed, as Pint prints it.
         if let Some(cache) = cache {
             cache.save(&processed.iter().map(|p| p.result.rel.as_str()).collect());
-        }
-        let written: Vec<&str> = (processed.iter())
-            .filter(|p| !dry_run && p.result.status == Status::Fixed)
-            .map(|p| p.result.rel.as_str())
-            .collect();
-        if !written.is_empty() {
-            eprintln!(
-                "pun: the run stopped after fixing {}: {}",
-                crate::agent::count(written.len(), "file"),
-                written.join(", ")
-            );
         }
         return Err(e);
     }
@@ -1477,7 +1466,13 @@ pub(crate) fn write_generated(path: &Path, bytes: &[u8]) -> std::io::Result<()> 
     // `pun check`) never sees half of it; anything else (a link, `/dev/stdout`) is written through.
     match abs.symlink_metadata() {
         Ok(m) if m.is_file() => swap_in(path, bytes, Some(m.permissions())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => swap_in(path, bytes, None),
+        // A missing directory fails the write, as Pint's file_put_contents() does: swap_in() would create it.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && abs.parent().is_some_and(Path::is_dir) =>
+        {
+            swap_in(path, bytes, None)
+        }
         _ => std::fs::write(path, bytes),
     }
 }
