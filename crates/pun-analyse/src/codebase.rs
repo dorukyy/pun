@@ -451,6 +451,19 @@ fn build_prelude(php_version: u32) -> (CodebaseMetadata, SymbolReferences) {
             function.return_type_metadata = Some(TypeMetadata::new(reflected, span));
         }
     }
+    // Mago's stubs give `getimagesize()`'s shape `bits` and `channels` as always set, where PHP adds each only for a
+    // format that has it (carthage-software/mago#2844): they take PHPStan's shape, with both optional.
+    for name in ["getimagesize", "getimagesizefromstring"] {
+        if let Some(function) = metadata
+            .function_likes
+            .get_mut(&(mago_word::empty_word(), mago_word::word(name)))
+            && let Some(span) = function.return_type_metadata.as_ref().map(|t| t.span)
+            && let Some([variant]) = builtins.functions.get(name).map(|f| f.variants.as_slice())
+            && let Some(reflected) = crate::larastan::config::type_from_text(variant.ret.as_bytes())
+        {
+            function.return_type_metadata = Some(TypeMetadata::new(reflected, span));
+        }
+    }
     use mago_codex::ttype::{TType, TypeRef};
     // a callable parameter of a built-in function takes PHPStan's signature (`spl_autoload_register()`'s callback
     // takes a `string`, not Mago's `class-string`), which a closure sent to it is typed from

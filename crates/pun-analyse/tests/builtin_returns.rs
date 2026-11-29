@@ -30,3 +30,37 @@ fn ranges_accessories_and_columns() {
     assert_eq!(want.len(), 23);
     assert_eq!(got, want);
 }
+
+/// `getimagesize()`'s `bits` and `channels` are optional (PHP adds each only for a format that has it), so a check of
+/// one is not redundant and, from level 7, an unchecked read of one might not exist; `mime` and `0` stay always set.
+#[test]
+fn image_size_optional_keys() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/image-size");
+    for level in [5, 7] {
+        let mut project = Project::new(vec![root.join("Image.php")], Vec::new());
+        project.level = level;
+        let got: Vec<_> = run(&project)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.line, e.message, e.identifier))
+            .collect();
+        let oracle: Value = serde_json::from_slice(
+            &std::fs::read(root.join(format!("expected-level{level}.json"))).unwrap(),
+        )
+        .unwrap();
+        let want: Vec<_> = oracle["files"]["Image.php"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["line"].as_i64().unwrap(),
+                    e["message"].as_str().unwrap().to_string(),
+                    e["identifier"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(want.len(), if level == 5 { 2 } else { 3 });
+        assert_eq!(got, want, "level {level}");
+    }
+}
