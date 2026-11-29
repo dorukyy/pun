@@ -1509,3 +1509,14 @@ returning `Builder<Model&static>` called on `class-string<Model&Publishable>` ga
 `Builder<Model&static(Publishable)>`, not `Builder<Model&Publishable>` (shipfastlabs/pun#196).
 `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunIntersectedStaticTest.json` covers it against PHPStan 2.3.7
 with Larastan 3.15.0.
+
+## A raw generic object absorbs its parameterized forms
+
+`ttype/combiner.rs` `combine_atomic()`: when a named object without type arguments (none, or only the ones the
+expander fills with `FROM_UNSPECIFIED_TEMPLATE`) meets the same class with type arguments (neither exact, static,
+`$this`, intersected nor subtracted), the union keeps the one without arguments, whichever comes first, and the
+generic-argument merge no longer joins the two. PHPStan reads a generic class written without its arguments as a plain ObjectType, a supertype
+of every GenericObjectType of that class, and TypeCombinator::union() keeps that supertype; upstream kept whichever
+object `is_atomic_intersection_contained_by()` checked first, so `$raw ?? collect()` (a `@property ?Collection`)
+was `Collection<(int|string), mixed>` and its `all()` `array` instead of PHPStan's `Collection` and `array<mixed>`.
+`pun-analyse/tests/fixtures/larastan-types/Type/PunCollectImplicitMixedTest.json` covers it.

@@ -154,6 +154,13 @@
 //! Model's protected properties, read from outside the model, beside a protected property of a plain class and one
 //! with no magic counterpart) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
 //! Laravel 13.44.1 app, with the column's model autoloadable there (root/tests/application's `pun_modules` migration).
+//! Type/PunCollectImplicitMixedTest.json (`collect()` typed by CollectExtension rather than the helper's templates, a
+//! raw generic receiver's templates resolved to their bounds, and a raw `Collection` absorbing a parameterized one in
+//! `??` and ternaries: `array` against `array<mixed>`, and `collect([...])` keeping the helper's templates) has its
+//! assertions and errors from PHPStan 2.3.7 with Larastan 3.14.0 at level 8, run from Larastan's own checkout with this
+//! config. Type/PunCollectInferFromUsageTest.json (`collect()` and `collect([])` left to the helper's templates when
+//! `featureToggles.unresolvedTemplateArguments` turns CollectExtension's inferFromUsage on,
+//! root/tests/Type/data/config-infer-from-usage.neon) has its assertions and errors from the same run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

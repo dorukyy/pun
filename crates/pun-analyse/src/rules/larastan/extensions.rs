@@ -423,7 +423,7 @@ fn collect(
         )
     };
     let Some(argument) = invocation.get_argument(0, &[b"value"]) else {
-        return (!infer_from_usage).then(default);
+        return collect_is_default(None, infer_from_usage).then(default);
     };
     let ty = context.get_expression_type(argument)?;
     if infer_from_usage
@@ -503,12 +503,21 @@ fn collect(
             vec![key, TUnion::from_vec(scalars)],
         ));
     }
-    let empty = !ty.types.is_empty()
-        && ty.types.iter().all(|t| match t {
-            TAtomic::Array(a) => a.is_empty(),
-            _ => false,
-        });
-    empty.then(default)
+    collect_is_default(Some(ty), infer_from_usage).then(default)
+}
+
+/// CollectExtension's own `Collection<(int|string), mixed>`: `collect()` without an argument, or with one that is only
+/// empty arrays (CollectionHelper::determineGenericCollectionTypeFromType()), unless `inferFromUsage` hands both to the
+/// helper's templates
+pub(crate) fn collect_is_default(argument: Option<&TUnion>, infer_from_usage: bool) -> bool {
+    !infer_from_usage
+        && argument.is_none_or(|ty| {
+            !ty.types.is_empty()
+                && ty
+                    .types
+                    .iter()
+                    .all(|t| matches!(t, TAtomic::Array(a) if a.is_empty()))
+        })
 }
 
 fn without_int(t: &TInteger, value: i64) -> Vec<TAtomic> {
