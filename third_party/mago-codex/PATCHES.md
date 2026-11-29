@@ -1452,3 +1452,10 @@ does: a member that is iterable, of a value type containing every `X`, takes `X`
 `Object&iterable<X>`), and `array<X>` stays only when no member does. Bare `\Generator` counts as a class without
 type arguments, as its parameters are template defaults. `@return \Generator|Order[]` iterated as `mixed`, not
 `Order` (shipfastlabs/pun#99). `crates/pun-analyse/tests/phpdoc_iterable_unions.rs` covers it against PHPStan 2.3.5.
+## Each declaration of a function two files declare
+
+`metadata/mod.rs` `shadowed_functions` and `shadow_function()`, filled by `extend()`, `extend_ref()` and
+`extend_many_parallel()`, and populated in `populator/mod.rs`: when two files declare a user-defined function of the
+same name, the declaration `function_likes` does not keep is kept by its span, so its body is analysed against its
+own signature, as PHPStan does, instead of being skipped (shipfastlabs/pun#194). Calls still resolve to the kept
+declaration. `crates/pun-analyse/tests/duplicate_functions.rs` covers it against PHPStan 2.3.5.

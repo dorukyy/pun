@@ -4696,3 +4696,8 @@ the same inference types, are typed from their usages either way, as PHPStan's `
 Box::make();` returned `mixed` with bleeding edge (shipfastlabs/pun#112). PHPStan's exclusions (generators, `$$name`,
 `extract()`, `include`, `eval`, by-reference and `global` variables keep `mixed`) are not ported.
 `crates/pun-analyse/tests/bleeding_edge_static_variables.rs` covers it against PHPStan 2.3.5.
+## A function another file declares too
+
+`statement/function_like/function.rs` `Function::analyze()`: a declaration that lost its name to another file's
+analyses its body with its own metadata from mago-codex's `shadowed_functions` instead of reporting
+`DuplicateDefinition` and skipping it (shipfastlabs/pun#194). A duplicate in one file is still reported and skipped.

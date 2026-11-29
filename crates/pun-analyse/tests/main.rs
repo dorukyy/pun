@@ -82,6 +82,7 @@ mod destructuring_assignment_scopes;
 mod disallowed_calls;
 mod dispatch_contracts;
 mod duplicate_array_keys;
+mod duplicate_functions;
 mod dynamic_callable_references;
 mod dynamic_methods;
 mod error_marker;
