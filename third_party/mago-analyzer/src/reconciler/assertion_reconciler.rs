@@ -525,6 +525,29 @@ fn only_required_by(codebase: &CodebaseMetadata, child: &TNamedObject, parent: &
         && !metadata.used_traits.contains(&parent_name)
 }
 
+/// Pun: whether `sub` (a plain object, or a class string of one) is contained by the intersection `sup` only because
+/// `sub` requires a member of `sup`, so `Seoable` (`@phpstan-require-extends Model`) narrowing `Model&Seoable` stays
+/// `Model&Seoable` instead of dropping the model.
+fn contained_only_through_requirement(codebase: &CodebaseMetadata, sub: &TAtomic, sup: &TAtomic) -> bool {
+    match (sub, sup) {
+        (
+            TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { constraint: sub, .. })),
+            TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { constraint: sup, .. })),
+        ) => contained_only_through_requirement(codebase, sub, sup),
+        (TAtomic::Object(TObject::Named(sub)), TAtomic::Object(TObject::Named(sup))) => {
+            let Some(members) = sup.intersection_types.as_deref() else {
+                return false;
+            };
+            sub.intersection_types.is_none()
+                && (only_required_by(codebase, sub, sup)
+                    || members.iter().any(
+                        |member| matches!(member, TAtomic::Object(TObject::Named(member)) if only_required_by(codebase, sub, member)),
+                    ))
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn intersect_atomic_with_atomic<A>(
     context: &mut Context<'_, '_, A>,
     first_type: &TAtomic,
@@ -634,6 +657,7 @@ where
         true,
         &mut atomic_comparison_results,
     ) && !atomic_comparison_results.is_only_accepted
+        && !contained_only_through_requirement(context.codebase, second_type, first_type)
     {
         let second_type = if let Some(replacement) = atomic_comparison_results.replacement_atomic_type {
             replacement

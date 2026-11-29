@@ -4544,8 +4544,17 @@ covers it against PHPStan 2.3.5.
 instance only through `@phpstan-require-extends` / `@phpstan-require-implements` (Mago's `is_instance_of()` counts
 those, PHPStan's ObjectType::isSuperTypeOf() does not) is the intersection of both, so `Model $record` narrowed by
 `instanceof Seoable`, an interface requiring `Model`, is `Model&Seoable`, not `Seoable` alone, in either direction
-(shipfastlabs/pun#137). `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunRequireExtendsNarrowingTest.json`
-covers it against PHPStan 2.3.7 with Larastan 3.15.0.
+(shipfastlabs/pun#137). Narrowing that intersection again does not let the asserted type replace it when the
+asserted type is contained by it only through a requirement: `contained_only_through_requirement()`, for objects and
+class strings, asks `only_required_by()` whether the asserted type requires a member of the intersection. So
+`instanceof Seoable` on `Model&Seoable`, `is_a($class, SubSeoable::class, true)` on `class-string<Model&Seoable>`,
+and the code after `if (!$record instanceof Seoable || $id === null) return;` keep `Model`, and
+`$record::query()->find($id)` keeps the model (shipfastlabs/pun#197). The loop that narrows an intersection member
+by member still drops a member implied only through a requirement, because Mago's expander adds every required class
+and interface to such a type as hidden lowercase members: `Seoable&Model` narrowed by `instanceof SubSeoable` still
+loses `Model`.
+`crates/pun-analyse/tests/fixtures/larastan-types/Type/PunRequireExtendsNarrowingTest.json` and
+`PunRequireExtendsIntersectionsTest.json` cover it against PHPStan 2.3.7 with Larastan 3.15.0.
 
 ## The root of a nullsafe isset path
 

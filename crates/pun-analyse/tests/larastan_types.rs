@@ -104,8 +104,11 @@
 //! the stub's `$relation is string` conditional resolved from the argument) has its assertions from PHPStan 2.3.7 with
 //! Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
 //! Type/PunRequireExtendsNarrowingTest.json (a model narrowed by `instanceof` on an interface with
-//! `@phpstan-require-extends Model`) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel
-//! 13.44.1 app.
+//! `@phpstan-require-extends Model`, alone, next to another condition and again once narrowed) has its assertions and
+//! errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRequireExtendsIntersectionsTest.json (a class string of a model and an interface with
+//! `@phpstan-require-extends Model` narrowed by `is_a()`, and intersections with such an interface narrowed again) has
+//! its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
 //! Type/PunPivotOverrideTest.json (a pivot's `setKeysForSelectQuery()` overridden without native types) has its errors
 //! from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
 //! Type/PunIntersectedModelsTest.json (static calls on `class-string<Model&Publishable>` and `$record::query()` on a
