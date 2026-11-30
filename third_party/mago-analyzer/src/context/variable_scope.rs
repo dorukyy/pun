@@ -267,6 +267,13 @@ impl BlockContext<'_> {
             });
     }
 
+    /// PHPStan starts each pass of a loop from its entry scope joined with the back edge, and the join keeps only the
+    /// holders both have: a holder the body built, guarded by a value of one iteration, does not reach the next pass.
+    /// The loop analyzes its body again from the previous pass's end instead, so the holders the entry lacks go.
+    pub(crate) fn forget_iteration_conditions(&mut self, entry: &Self) {
+        self.variable_state.conditional.retain(|holder| entry.variable_state.conditional.contains(holder));
+    }
+
     /// enterFunctionLike's definite conditional formal, installed after parameter writes.
     pub(crate) fn add_parameter_condition(&mut self, guard: Word, guard_type: TUnion, target: Word, target_type: TUnion) {
         self.variable_state.conditional.push(ConditionalVariable {

@@ -108,6 +108,7 @@ mod float_shape_keys;
 mod fluent_arguments;
 mod for_update_narrowing;
 mod foreach_conditional_holders;
+mod foreach_iteration_conditions;
 mod function_callable;
 mod function_checks;
 mod generic_defaults;

@@ -4739,3 +4739,15 @@ TypehintHelper::decideType() does (`@var null|Collection<TaxBreakdown>` on `?Tax
 `TaxBreakdown|null`, shipfastlabs/pun#198). It is bounded, as the parameter clamp in
 `statement/function_like/mod.rs` is, to object PHPDoc types, where the comparator agrees with isSuperTypeOf().
 `crates/pun-analyse/tests/phpdoc_outside_native.rs` covers it against PHPStan 2.3.5.
+
+## Loop passes keep only the entry's conditional holders
+
+`statement/loop/mod.rs` analyzes each later pass of a loop body from the previous pass's end, and
+`BlockContext::forget_iteration_conditions()` in `context/variable_scope.rs` now drops, at the start of each pass,
+the conditional holders the loop's entry did not have. PHPStan starts each pass from the entry scope joined with the
+back edge, and ScopeOps::mergeVariableHolders() keeps only the holders both edges have. The pass kept the holders its
+body built: `if ($piece === '(') { $depth++; }` left "`$depth` is 0 where `$piece` is not `'('`", which the next
+pass's else branch applied again, so `$depth` stayed 0 and `$piece === ')' && $depth > 0` was always false. A foreach
+assigns its value once, before the passes, so the holder survived every pass; a guard the loop never assigns kept it
+too. The foreach's own key-value holders come from the entry and stay.
+`crates/pun-analyse/tests/foreach_iteration_conditions.rs` covers it against PHPStan 2.3.5.
