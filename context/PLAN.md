@@ -309,7 +309,6 @@ Done: the gate passed at ea7a84bc2d4c4f4b90ad177d911e6ade3accf253.
 | --- | --- |
 | format 6: swap `vendor/bin/pint` for Pun in Pinkary's CI | todo |
 | audit 26: pun-cli/src/agent.rs keeps the agent `MODE: OnceLock` (set once before any output, like a logger). The alternative, an `OutputMode` passed down from main, reaches init.rs, migrate.rs and every reporter. Default: keep the global | needs Pushpak |
-| format 7 follow-up: `"header_comment": true` (no `header`) is a pun.toml config error (exit 2) in Pun; Pint configures it and reports `[header_comment] Configuration is required.` as an error on every file | todo |
 | init 4: one `pun check`, then offer fix and baseline | todo |
 
 **Gate:** the Pinkary CI swap from `vendor/bin/pint` to Pun.
