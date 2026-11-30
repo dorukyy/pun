@@ -1128,6 +1128,38 @@ fn fixer_exception_like_pint() {
 }
 
 #[test]
+fn header_comment_without_options_like_pint() {
+    let Some(cx) = Cx::new("header-comment") else {
+        return;
+    };
+    let t = [
+        (
+            "pint.json",
+            r#"{"preset":"laravel","rules":{"header_comment":true}}"#,
+        ),
+        ("app/A.php", "<?php\n$a=1;\n"),
+        ("app/B.php", "<?php\n\n$b = 2;\n"),
+    ];
+    for args in [
+        &[][..],
+        &["--test"],
+        &["--format=json"],
+        &["--test", "--format=json"],
+        &["--test", "--format=checkstyle"],
+    ] {
+        let r = cx.same_exit(&CHECK_FIX, &t, args, PLAIN, Some(2));
+        assert_eq!(r.code, Some(2), "{args:?}");
+    }
+    // A config mistake, not a fixer bug: the hint points at pun.toml, not at the issue tracker.
+    let got = run(&[PUN[0], "format", "--test"], &cx.dir, PLAIN);
+    assert!(
+        got.stdout.contains("✖ app/A.php  [header_comment] Configuration is required.\n  give `format/comments/header` its options in pun.toml\n"),
+        "{got:?}"
+    );
+    assert_eq!(got.code, Some(2));
+}
+
+#[test]
 fn github_annotations() {
     let dir = scratch("out", "github");
     reset(

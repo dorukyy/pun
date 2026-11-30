@@ -706,15 +706,25 @@ fn syntax_error(f: &FileResult) -> (Problem, String, LineIndex) {
 }
 
 fn fixer_error(r: &Renderer, f: &FileResult) -> String {
+    let message = console::lossy(&f.message);
     r.run_error(&RunError {
         path: Some(f.rel.clone().into()),
         line: None,
-        message: console::lossy(&f.message),
-        hint: Some(
-            "a rule failed on this file; please report it at https://github.com/shipfastlabs/pun/issues"
-                .into(),
-        ),
+        hint: Some(required_configuration(&message).map_or_else(
+            || "a rule failed on this file; please report it at https://github.com/shipfastlabs/pun/issues".into(),
+            |rule| format!("give `{rule}` its options in pun.toml"),
+        )),
+        message,
     })
+}
+
+/// The Pun rule a PHP-CS-Fixer `RequiredFixerConfigurationException` names (`[header_comment] Configuration is
+/// required.`): the fixer is on without options, a config mistake rather than a fixer bug.
+fn required_configuration(message: &str) -> Option<String> {
+    let fixer = message
+        .strip_prefix('[')?
+        .strip_suffix("] Configuration is required.")?;
+    Some(pun_config::rule_of(fixer).unwrap_or(fixer).to_string())
 }
 
 #[expect(
