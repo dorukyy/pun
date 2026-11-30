@@ -4767,3 +4767,15 @@ trait). Not ported: PHPStan's widening of a native union with its members that d
 Mago builds as a list shape without the callable conjunct, and a template bounded by `null` inside a union (`T of
 string|TNull`, `TNull of null`), which `containsNull()` counts as null member by member.
 `crates/pun-analyse/tests/property_phpdoc_native.rs` and `phpdoc_outside_native.rs` cover it against PHPStan 2.3.5.
+
+## A property fetch one branch lacks after the join
+
+`context/variable_scope.rs` `merge_variable_scope_types()` drops a property fetch holder (`$a->b`, `$a?->b`) that some
+continuing branch lacks, as it already drops offset holders. A method call that invalidates the receiver removes the
+holder in that branch, and
+[`MutatingScope::mergeWith()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/MutatingScope.php)
+keeps it with Maybe certainty, which `getType()` does not read, so the property's declared type applies. The join kept
+the other branch's narrowing instead: after `if ($job->status !== 'failed') { $job->finish(); }`, `$job->status` stayed
+`'failed'` and the next `=== 'failed'` was always true (shipfastlabs/pun#163). A property assigned in only one branch
+is read from its declaration too, as PHPStan does.
+`crates/pun-analyse/tests/branch_property_invalidation.rs` covers it against PHPStan 2.3.5.
