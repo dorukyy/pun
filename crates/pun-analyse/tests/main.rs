@@ -29,6 +29,7 @@ mod bleeding_edge_inherited_constructors;
 mod bleeding_edge_static_variables;
 mod bootstrap_requires;
 mod branch_declaration_effects;
+mod branch_property_invalidation;
 mod built_in_parameter_types;
 mod builtin_callable_variants;
 mod builtin_method_effects;
