@@ -770,64 +770,126 @@ impl DeclaredProperty<'_> {
             }
         }
 
-        let effective_metadata = if let Some(docblock_meta) = annotation_type_metadata(self.property, for_write)
-            && docblock_meta.from_docblock
-            && !docblock_meta.type_union.has_template_types()
-            && !docblock_meta.type_union.is_generic_parameter()
-            && !docblock_meta.type_union.types.iter().any(|t| {
-                t.is_derived()
-                    || t.is_conditional()
-                    || matches!(t, TAtomic::Alias(_) | TAtomic::Reference(_) | TAtomic::GenericParameter(_))
-            })
-            && let Some(native_meta) = self.property.type_declaration_metadata.as_ref()
-            && ((native_meta.type_union.has_object_type()
-                && !docblock_meta.type_union.has_object_type()
-                && !docblock_meta.type_union.has_mixed())
-                || (native_meta.type_union.is_void() && !docblock_meta.type_union.is_void())
-                || (native_meta.type_union.is_array()
-                    && !docblock_meta.type_union.is_array()
-                    && !docblock_meta.type_union.is_list()
-                    && !docblock_meta.type_union.has_iterable()
-                    && !docblock_meta.type_union.has_mixed())
-                || object_phpdoc_outside_native(codebase, &docblock_meta.type_union, &native_meta.type_union))
-        {
-            Some(native_meta)
-        } else {
-            annotation_type_metadata(self.property, for_write).or(self.property.type_declaration_metadata.as_ref())
-        };
-
-        effective_metadata.map(|tm| Cow::Borrowed(&tm.type_union)).unwrap_or_else(|| Cow::Owned(get_mixed()))
+        decide_property_type(codebase, annotation_type_metadata(self.property, for_write), self.property, self.declaring_class.name)
     }
 }
 
-/// TypehintHelper::decideType() for a property: a PHPDoc type that is not a subtype of the native type (`@var
-/// null|Collection<TaxBreakdown>` on `?TaxBreakdown`) is ignored for the native one. Bounded, as for parameters, to
-/// named-object/null declarations and object PHPDoc types, where the comparator agrees with PHPStan's isSuperTypeOf().
-fn object_phpdoc_outside_native(codebase: &CodebaseMetadata, docblock: &TUnion, native: &TUnion) -> bool {
-    let single = native.types.iter().filter(|atomic| !atomic.is_null()).count() == 1;
-    let native_objects = native.types.iter().all(|atomic| {
-        atomic.is_null()
-            || matches!(atomic, TAtomic::Object(TObject::Named(object))
-                if object.intersection_types.is_none()
-                    && (single
-                        || codebase.get_class_like_by_name(object.name).is_some_and(|class| class.kind.is_class())))
-    });
-    if !native_objects
-        || !docblock
-            .types
-            .iter()
-            .all(|atomic| matches!(atomic, TAtomic::Object(TObject::Named(_) | TObject::Any) | TAtomic::Null | TAtomic::Mixed(_)))
-    {
-        return false;
+/// The type a property declaration gives its reads and writes, as PHPStan's
+/// `TypehintHelper::decideType()` decides it: a PHPDoc type that is not a subtype of the native
+/// type is ignored for the native type, after null is removed from the PHPDoc type of a property
+/// whose native type cannot hold it. `docblock` is the declaration's read or write type metadata,
+/// and `declaring_class` the class that declares the property. A PHPDoc type that cannot be
+/// compared before it is resolved in a class (aliases, references, conditional and derived types,
+/// or a native `parent` that has no parent class here, as in a trait) keeps governing.
+pub(crate) fn decide_property_type<'a>(
+    codebase: &CodebaseMetadata,
+    docblock: Option<&'a TypeMetadata>,
+    property: &'a PropertyMetadata,
+    declaring_class: Word,
+) -> Cow<'a, TUnion> {
+    let native = property.type_declaration_metadata.as_ref().map(|metadata| &metadata.type_union);
+    let Some(docblock) = docblock else {
+        return native.map_or_else(|| Cow::Owned(get_mixed()), Cow::Borrowed);
+    };
+    let Some(native) = native.filter(|_| {
+        docblock.from_docblock
+            && !docblock.type_union.types.iter().any(|t| {
+                t.is_derived() || t.is_conditional() || matches!(t, TAtomic::Alias(_) | TAtomic::Reference(_))
+            })
+    }) else {
+        return Cow::Borrowed(&docblock.type_union);
+    };
+
+    if docblock.type_union.is_explicit_never() {
+        return Cow::Borrowed(&docblock.type_union);
     }
-    let documented = if native.has_null() { docblock.clone() } else { docblock.remove_null() };
-    !documented.is_never()
-        && !union_comparator::is_contained_by_with_erased_template_arguments(
+
+    let docblock_type = if native.can_be_null() || !contains_null(&docblock.type_union) {
+        Cow::Borrowed(&docblock.type_union)
+    } else {
+        Cow::Owned(docblock.type_union.to_non_nullable())
+    };
+
+    // Only `null` was written: what is left is no PHPDoc type.
+    if is_never_through_bounds(&docblock_type) {
+        return Cow::Borrowed(native);
+    }
+
+    if is_callable(codebase, native) && is_callable(codebase, &docblock_type) {
+        return docblock_type;
+    }
+
+    let native_type = if native.types.iter().any(is_parent_name) {
+        let mut expanded = native.clone();
+        expander::expand_union(
             codebase,
-            &documented,
-            native,
-            &mut ComparisonResult::default(),
-        )
+            &mut expanded,
+            &TypeExpansionOptions { self_class: Some(declaring_class), ..Default::default() },
+        );
+        if expanded.types.iter().any(is_parent_name) {
+            return docblock_type;
+        }
+
+        Cow::Owned(expanded)
+    } else {
+        Cow::Borrowed(native)
+    };
+
+    if fits_native(codebase, &docblock_type, &native_type) { docblock_type } else { Cow::Borrowed(native) }
+}
+
+/// Whether a PHPDoc type is a subtype of a native type, as PHPStan's `isSuperTypeOf()->yes()`. The
+/// comparator also accepts an integer (alone or in `numeric`) where only a float is native, a coercion
+/// that `FloatType::isSuperTypeOf()` rejects.
+fn fits_native(codebase: &CodebaseMetadata, phpdoc: &TUnion, native: &TUnion) -> bool {
+    let coerces_to_float = native.has_float() && !holds_int(native) && holds_int(phpdoc);
+
+    !coerces_to_float
+        && union_comparator::is_contained_by(codebase, phpdoc, native, false, false, false, &mut ComparisonResult::default())
+}
+
+/// PHPStan's `isCallable()->yes()`: every member is a callable, a callable string, a callable array, a
+/// `Closure`, or an object whose class has `__invoke`.
+fn is_callable(codebase: &CodebaseMetadata, ty: &TUnion) -> bool {
+    ty.types.iter().all(|atomic| match atomic {
+        TAtomic::Callable(_) => true,
+        TAtomic::Scalar(TScalar::String(string)) => string.is_callable,
+        TAtomic::Array(array) => array.callable().is_some(),
+        TAtomic::Object(TObject::HasMethod(has_method)) => has_method.method.as_bytes().eq_ignore_ascii_case(b"__invoke"),
+        TAtomic::Object(TObject::Named(named)) => {
+            named.name.as_bytes().eq_ignore_ascii_case(b"Closure")
+                || codebase.method_exists(named.name.as_bytes(), b"__invoke")
+        }
+        _ => false,
+    })
+}
+
+/// PHPStan's `TypeCombinator::containsNull()`: a null member, or a lone template whose bound contains
+/// one, through a chain of templates. `TUnion::has_null()` only looks at the members.
+fn contains_null(ty: &TUnion) -> bool {
+    ty.has_null()
+        || matches!(ty.types.as_ref(), [TAtomic::GenericParameter(parameter)] if contains_null(&parameter.constraint))
+}
+
+/// `never`, or a lone template whose bound is `never` once null is removed (`T of null`), which PHPStan
+/// removes to a non-explicit `NeverType`.
+fn is_never_through_bounds(ty: &TUnion) -> bool {
+    ty.is_never()
+        || matches!(ty.types.as_ref(), [TAtomic::GenericParameter(parameter)] if is_never_through_bounds(&parameter.constraint))
+}
+
+fn is_parent_name(atomic: &TAtomic) -> bool {
+    matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.name.as_bytes().eq_ignore_ascii_case(b"parent"))
+}
+
+/// Whether the type holds an integer, alone, in `numeric` or through the bound of a template.
+/// `TUnion::has_int()` also counts `float`, as numeric.
+fn holds_int(ty: &TUnion) -> bool {
+    ty.types.iter().any(|atomic| match atomic {
+        TAtomic::Scalar(TScalar::Integer(_) | TScalar::Numeric) => true,
+        TAtomic::GenericParameter(parameter) => holds_int(&parameter.constraint),
+        _ => false,
+    })
 }
 
 /// Resolves which declaration governs an access to `$obj->prop` (or `Class::$prop` with
