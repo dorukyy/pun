@@ -144,8 +144,9 @@
 //! `Collection<string, mixed>`: the benevolent `(int|string)` key of a template replaced alone) has its assertions and
 //! errors from PHPStan 2.3.1 with Larastan 3.13.0 at level 8 in a Laravel 13.35 app.
 //! Type/PunIntersectedStaticTest.json (an interface's static methods returning `Model&static` inside `Builder` and
-//! `list`, called on `class-string<Model&Publishable>`, a `Model&Publishable` object and `class-string<Base&Plain>`) has
-//! its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! `list`, called on `class-string<Model&Publishable>`, a `Model&Publishable` object, `class-string<Base&Plain>` and
+//! `class-string<TModel>` with `TModel of Model&Publishable`) has its assertions from PHPStan 2.3.7 with Larastan
+//! 3.15.0 at level 8 in a Laravel 13.44.1 app.
 //! Type/PunRequiredModelNarrowingTest.json (a `?Model` narrowed by an interface with `@phpstan-require-extends Model`
 //! in a negated `||` condition, then `$record::query()->find()`, beside an interface without the tag and a
 //! `Model&Labelled` parameter) has its assertions and error from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a

@@ -43,10 +43,13 @@ interface Plain
 }
 
 /**
+ * @template TModel of Model&Publishable
+ *
  * @param class-string<Model&Publishable> $class
  * @param class-string<Base&Plain> $plain
+ * @param class-string<TModel> $template
  */
-function types(string $class, string $plain, Model&Publishable $record): void
+function types(string $class, string $plain, Model&Publishable $record, string $template): void
 {
     assertType('Illuminate\Database\Eloquent\Builder<Illuminate\Database\Eloquent\Model&PunIntersectedStatic\Publishable>', $class::scheduledQuery());
     assertType('Illuminate\Database\Eloquent\Collection<int, Illuminate\Database\Eloquent\Model&PunIntersectedStatic\Publishable>', $class::scheduledQuery()->get());
@@ -54,4 +57,5 @@ function types(string $class, string $plain, Model&Publishable $record): void
     assertType('list<Illuminate\Database\Eloquent\Model&PunIntersectedStatic\Publishable>', $record::scheduled());
     assertType('list<Illuminate\Database\Eloquent\Model&PunIntersectedStatic\Publishable>', $class::drafts());
     assertType('list<PunIntersectedStatic\Base&PunIntersectedStatic\Plain>', $plain::all());
+    assertType('Illuminate\Database\Eloquent\Builder<TModel of Illuminate\Database\Eloquent\Model&PunIntersectedStatic\Publishable (function PunIntersectedStatic\types(), argument)>', $template::scheduledQuery());
 }

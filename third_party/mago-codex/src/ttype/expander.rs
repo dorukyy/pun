@@ -987,7 +987,7 @@ fn resolve_generic_static_type(
 
     let special = classify_special_class_name(named.name.as_bytes());
     if matches!(special, SpecialClassName::None) && !named.is_static && !named.is_this {
-        return None;
+        return resolve_generic_static_member(parameter, named, codebase);
     }
 
     if matches!(special, SpecialClassName::None)
@@ -1004,15 +1004,52 @@ fn resolve_generic_static_type(
     Some(parameter)
 }
 
+/// Pun: a `static` or `$this` member of an intersection (`Model&static`) on a template receiver
+/// (`class-string<TModel>`, `TModel of Model&Publishable`) resolves to the template, as PHPStan's
+/// `TypeCombinator::intersect()` gives `TModel` for `Model&TModel`: a conjunct the bound already implies is dropped,
+/// any other one stays on the template.
+fn resolve_generic_static_member(
+    parameter: &TGenericParameter,
+    named: &TNamedObject,
+    codebase: &CodebaseMetadata,
+) -> Option<TGenericParameter> {
+    let members = named.intersection_types.as_deref()?;
+    let is_static_member =
+        |member: &TAtomic| matches!(member, TAtomic::Object(TObject::Named(n)) if n.is_static || n.is_this);
+    let TAtomic::Object(TObject::Named(member)) = members.iter().find(|member| is_static_member(member))? else {
+        return None;
+    };
+    if !generic_parameter_can_resolve_static(parameter, member.name, codebase) {
+        return None;
+    }
+
+    let mut primary = named.clone();
+    primary.intersection_types = None;
+    let mut parameter = parameter.clone();
+    for other in std::iter::once(TAtomic::Object(TObject::Named(primary)))
+        .chain(members.iter().filter(|member| !is_static_member(member)).cloned())
+    {
+        let implied = matches!(&other, TAtomic::Object(TObject::Named(n))
+            if n.type_parameters.is_none() && generic_parameter_can_resolve_static(&parameter, n.name, codebase));
+        if !implied {
+            parameter.add_intersection_type(other);
+        }
+    }
+
+    Some(parameter)
+}
+
 fn generic_parameter_can_resolve_static(
     parameter: &TGenericParameter,
     expected_class: Word,
     codebase: &CodebaseMetadata,
 ) -> bool {
     parameter.constraint.types.iter().any(|atomic| match atomic {
-        TAtomic::Object(TObject::Named(object)) => {
-            codebase.is_instance_of(object.name.as_bytes(), expected_class.as_bytes())
-        }
+        // Pun: a bound's intersection members count too, so `static` of `Publishable` resolves to
+        // `TModel of Model&Publishable`
+        TAtomic::Object(TObject::Named(object)) => std::iter::once(object.name)
+            .chain(intersection_object_names(object))
+            .any(|name| codebase.is_instance_of(name.as_bytes(), expected_class.as_bytes())),
         TAtomic::Object(TObject::Enum(object)) => {
             codebase.is_instance_of(object.name.as_bytes(), expected_class.as_bytes())
         }

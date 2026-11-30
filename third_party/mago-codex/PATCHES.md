@@ -1510,6 +1510,13 @@ returning `Builder<Model&static>` called on `class-string<Model&Publishable>` ga
 `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunIntersectedStaticTest.json` covers it against PHPStan 2.3.7
 with Larastan 3.15.0.
 
+`resolve_generic_static_type()` also resolves a `static` or `$this` member of an intersection on a template
+receiver (`resolve_generic_static_member()`), and `generic_parameter_can_resolve_static()` reads the intersection
+members of the template's bound. So `Builder<Model&static>` from `Publishable` called on `class-string<TModel>`
+with `TModel of Model&Publishable` is `Builder<TModel of Model&Publishable>`, as PHPStan gives it: a conjunct the
+bound already implies (`Model`) is dropped, as `TypeCombinator::intersect()` does. Before, the result stayed
+`Builder<Model&static(Publishable)>`.
+
 ## A raw generic object absorbs its parameterized forms
 
 `ttype/combiner.rs` `combine_atomic()`: when a named object without type arguments (none, or only the ones the
