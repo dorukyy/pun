@@ -194,6 +194,7 @@ mod property_initialization;
 mod property_initialization_bridge;
 mod property_initialization_called_methods;
 mod property_receiver_settings;
+mod range;
 mod receiver_invalidation;
 mod reference_array_read_values;
 mod refined_isset_keys;

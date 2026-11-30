@@ -69,6 +69,7 @@ mod property_access;
 mod property_hooks;
 mod purity_points;
 mod randomizer;
+mod range;
 mod readonly_init;
 mod reflection;
 mod regex_shapes;
