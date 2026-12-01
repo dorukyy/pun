@@ -1825,7 +1825,13 @@ impl Provider for ReplaceOfMixed {
 
 impl FunctionReturnTypeProvider for ReplaceOfMixed {
     fn targets() -> FunctionTarget {
-        FunctionTarget::ExactMultiple(&[b"str_replace", b"str_ireplace", b"substr_replace"])
+        FunctionTarget::ExactMultiple(&[
+            b"str_replace",
+            b"str_ireplace",
+            b"substr_replace",
+            b"preg_replace",
+            b"preg_replace_callback",
+        ])
     }
 
     fn get_return_type(
@@ -1848,8 +1854,22 @@ impl FunctionReturnTypeProvider for ReplaceOfMixed {
                     .iter()
                     .all(|t| matches!(t, TAtomic::Scalar(_) | TAtomic::Null))
                 && subject.types.iter().any(string);
-            return (no_array && !subject.types.iter().all(string))
-                .then(mago_codex::ttype::get_string);
+            if !no_array || subject.types.iter().all(string) {
+                return None;
+            }
+            // ReplaceFunctionsDynamicReturnTypeExtension: a subject of strings, other scalars and `null` gives a
+            // string, and `preg_replace()`'s can still fail with `null` (canReturnNull())
+            return Some(if name.starts_with("preg_") {
+                TUnion::from_vec(vec![
+                    mago_codex::ttype::get_string().types[0].clone(),
+                    TAtomic::Null,
+                ])
+            } else {
+                mago_codex::ttype::get_string()
+            });
+        }
+        if name.starts_with("preg_") {
+            return None;
         }
         let [variant] = super::reflection::builtins(80400)
             .functions
