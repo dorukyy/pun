@@ -64,6 +64,7 @@ mod params;
 mod phpdoc_tags;
 mod phpdoc_types;
 mod printf_helper;
+mod proc_open;
 mod properties;
 mod property_access;
 mod property_hooks;

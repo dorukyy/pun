@@ -453,7 +453,13 @@ fn build_prelude(php_version: u32) -> (CodebaseMetadata, SymbolReferences) {
     }
     // Mago's stubs give `getimagesize()`'s shape `bits` and `channels` as always set, where PHP adds each only for a
     // format that has it (carthage-software/mago#2844): they take PHPStan's shape, with both optional.
-    for name in ["getimagesize", "getimagesizefromstring"] {
+    // `openssl_pkey_get_details()`'s stub shape makes `bits`, `key` and `type`, always set on success, optional:
+    // it takes PHPStan's `array|false`.
+    for name in [
+        "getimagesize",
+        "getimagesizefromstring",
+        "openssl_pkey_get_details",
+    ] {
         if let Some(function) = metadata
             .function_likes
             .get_mut(&(mago_word::empty_word(), mago_word::word(name)))
