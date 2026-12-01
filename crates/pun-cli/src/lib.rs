@@ -412,19 +412,19 @@ impl From<Exit> for ExitCode {
 pub(crate) const STACK: usize = 36 * 1024 * 1024;
 
 /// Runs `pun` on the process's arguments, on a thread with a stack deep enough for the parser, and returns its exit
-/// code.
+/// code. A panic in the run (rayon and the other worker threads hand theirs on to it) is a crash: the panic hook
+/// has printed it, and Pun exits 2 like any run error, not Rust's 101.
 ///
 /// # Panics
 ///
-/// When the thread can't start, or when the run panics outside a file's isolated fixing.
+/// When the thread can't start.
 pub fn main() -> ExitCode {
     let run = std::thread::Builder::new()
         .name("main".into())
         .stack_size(STACK)
         .spawn(run)
         .expect("the main thread starts");
-    run.join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    run.join().unwrap_or_else(|_| Exit::RunError.into())
 }
 
 fn run() -> ExitCode {

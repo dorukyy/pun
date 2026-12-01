@@ -1397,3 +1397,32 @@ fn run_errors_exit_2() {
         )
     );
 }
+
+/// A crash is a run error: a panic exits 2, not Rust's 101, and still prints its message (output.md §2). `print!`
+/// panics when stdout is a pipe whose reader is gone; with a reader, the same run succeeds.
+#[test]
+fn a_panic_exits_2() {
+    let dir = scratch("out", "panic");
+    std::fs::write(dir.join("pun.toml"), "").unwrap();
+    let mut config = Command::new(env!("CARGO_BIN_EXE_pun"));
+    config
+        .args(["config", "--format=json"])
+        .current_dir(&dir)
+        .env("PUN_AGENT", "0");
+    let ok = config.output().unwrap();
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = config.stdout(writer).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("panicked at") && err.contains("failed printing to stdout"),
+        "{err}"
+    );
+    assert_eq!(out.status.code(), Some(2), "{err}");
+}
