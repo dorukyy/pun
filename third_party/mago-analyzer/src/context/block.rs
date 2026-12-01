@@ -119,6 +119,7 @@ pub struct BlockContext<'ctx> {
     pub known_constants: WordSet,
     pub break_types: Vec<BreakContext>,
     pub finally_scope: Option<Rc<RefCell<FinallyScope>>>,
+    pub catch_scope: Option<Rc<RefCell<FinallyScope>>>,
     pub parent_conflicting_clause_variables: WordSet,
     pub loop_bounds: (u32, u32),
     pub if_body_context: Option<Rc<RefCell<Self>>>,
@@ -253,6 +254,7 @@ impl<'ctx> BlockContext<'ctx> {
             known_constants: self.known_constants,
             break_types: self.break_types,
             finally_scope: self.finally_scope,
+            catch_scope: self.catch_scope,
             parent_conflicting_clause_variables: self.parent_conflicting_clause_variables,
             loop_bounds: self.loop_bounds,
             if_body_context: None,
@@ -318,6 +320,7 @@ impl<'ctx> BlockContext<'ctx> {
             known_constants: WordSet::default(),
             break_types: Vec::new(),
             finally_scope: None,
+            catch_scope: None,
             parent_conflicting_clause_variables: WordSet::default(),
             loop_bounds: (0, 0),
             if_body_context: None,
@@ -638,6 +641,20 @@ impl<'ctx> BlockContext<'ctx> {
             !var_has_root(*var_id, remove_var_id)
                 && !uses_variable_as_offset(var_id.as_bytes(), remove_var_id.as_bytes())
         });
+    }
+
+    /// Forgets what a true `in_array()` proved about an array whose items changed.
+    pub(crate) fn forget_in_array_facts(&mut self, array_id: Word) {
+        let is_fact = |key: &Word| {
+            key.as_bytes().strip_prefix(array_id.as_bytes()).is_some_and(|rest| rest.starts_with(b"::in_array("))
+        };
+
+        if !self.locals.keys().any(is_fact) {
+            return;
+        }
+
+        self.locals.retain(|key, _| !is_fact(key));
+        self.clauses.retain(|clause| !clause.possibilities.keys().any(is_fact));
     }
 
     /// Registers a variable that is referenced conditionally, like in a property

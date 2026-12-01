@@ -115,7 +115,7 @@ impl<'arena> Analyzable<'_, 'arena> for ConstantAccess<'arena> {
             // the prelude's platform approximation. Imported aliases use the selected symbol.
             t.type_union.clone()
         } else if constant_metadata.flags.is_built_in()
-            && let Some(t) = get_platform_constant_type(constant_metadata.name.as_bytes())
+            && let Some(t) = get_platform_constant_type(constant_metadata.name.as_bytes(), context.settings.version)
         {
             t
         } else {

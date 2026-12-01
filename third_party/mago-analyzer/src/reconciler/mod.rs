@@ -22,7 +22,11 @@ use mago_codex::ttype::atomic::array::list::TList;
 use mago_codex::ttype::atomic::generic::TGenericParameter;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::scalar::TScalar;
+use mago_codex::ttype::atomic::scalar::string::TString;
+use mago_codex::ttype::atomic::scalar::string::TStringLiteral;
 use mago_codex::ttype::combiner::CombinerOptions;
+use mago_codex::ttype::comparator::ComparisonResult;
+use mago_codex::ttype::comparator::union_comparator;
 use mago_codex::ttype::expander;
 use mago_codex::ttype::expander::StaticClassType;
 use mago_codex::ttype::expander::TypeExpansionOptions;
@@ -371,6 +375,14 @@ pub fn reconcile_keyed_types<'ctx, A>(
                     context.codebase,
                     false,
                 );
+            } else if key_str.ends_with(b"]")
+                && !has_isset
+                && !has_inverted_isset
+                && !has_inverted_key_exists
+                && before_adjustment.as_deref().is_some_and(|existing| !existing.possibly_undefined())
+            {
+                // An offset the array surely has can never hold here: the branch is unreachable.
+                block_context.locals.insert(*key, Rc::new(result_type));
             }
 
             continue;
@@ -451,7 +463,16 @@ pub fn reconcile_keyed_types<'ctx, A>(
                         continue;
                     }
 
-                    if !new_types.contains_key(&new_key) && var_has_root(new_key, *key) {
+                    if !new_types.contains_key(&new_key)
+                        && var_has_root(new_key, *key)
+                        && !narrowing_keeps_property(
+                            context.codebase,
+                            before_adjustment.as_deref(),
+                            &result_type,
+                            key_str,
+                            new_key.as_bytes(),
+                        )
+                    {
                         if let Some(references_map) = reference_graph.get(&new_key) {
                             let ref_count = references_map.len();
                             match ref_count {
@@ -775,7 +796,7 @@ fn adjust_array_type(
         && *last_part == b"]"
     {
         // Propagate all surviving alternatives together, rather than overwriting the parent per atomic.
-        adjust_array_type(key_parts, context, changed_var_ids, &existing_type, codebase, false);
+        adjust_array_type(key_parts, context, changed_var_ids, &existing_type, codebase, optional);
     }
     context.locals.insert(base_key_atom, Rc::new(existing_type));
 }
@@ -1460,6 +1481,61 @@ fn for_each_path_part<'path>(path: &'path [u8], mut visit: impl FnMut(&'path [u8
     }
 }
 
+/// The array keys a key variable can hold, when every part of its type is a literal key.
+fn literal_array_keys(key_type: &TUnion) -> Option<Vec<ArrayKey>> {
+    key_type
+        .types
+        .iter()
+        .map(|atomic| match atomic {
+            TAtomic::Scalar(TScalar::String(TString { literal: Some(TStringLiteral::Value(value)), .. })) => {
+                Some(ArrayKey::from_string(*value))
+            }
+            TAtomic::Scalar(TScalar::Integer(integer)) => integer.get_literal_value().map(ArrayKey::Integer),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The values a shape holds under any of these keys, possibly undefined when a key may be missing; keys a sealed
+/// shape cannot have add no value, an unsealed shape adds its fallback value for them.
+fn items_of_keys<A>(
+    keys: &[ArrayKey],
+    known_items: &KnownItems,
+    fallback_value: Option<&TUnion>,
+    context: &Context<'_, '_, A>,
+) -> Option<TUnion>
+where
+    A: Arena,
+{
+    let mut values: Option<TUnion> = None;
+    let mut possibly_undefined = false;
+    for key in keys {
+        let value = match (known_items.get(key), fallback_value) {
+            (Some((optional, value)), _) => {
+                possibly_undefined |= *optional;
+                value
+            }
+            (None, Some(fallback_value)) => {
+                possibly_undefined = true;
+                fallback_value
+            }
+            (None, None) => {
+                possibly_undefined = true;
+                continue;
+            }
+        };
+
+        values = Some(add_optional_union_type(value.clone(), values.as_ref(), context.codebase));
+    }
+
+    let mut values = values?;
+    if possibly_undefined {
+        values.set_possibly_undefined(true, None);
+    }
+
+    Some(values)
+}
+
 #[allow(clippy::multiple_unsafe_ops_per_block)]
 #[allow(clippy::semicolon_inside_block)]
 fn get_value_for_key<A>(
@@ -1554,6 +1630,16 @@ where
             let resolved_key_text = resolve_array_key(array_key, block_context);
             let resolved_key_text = resolved_key_text.as_bytes();
             let resolved_key = resolve_literal_array_key(resolved_key_text);
+            let variable_keys = if resolved_key.is_none()
+                && array_key.starts_with(b"$")
+                && !has_inverted_isset
+                && !has_inverted_key_exists
+                && !has_empty
+            {
+                block_context.locals.get(&word(array_key)).and_then(|key_type| literal_array_keys(key_type))
+            } else {
+                None
+            };
             let array_key_offset = match resolved_key {
                 Some(ArrayKey::Integer(i)) => usize::try_from(i).ok(),
                 _ => None,
@@ -1594,9 +1680,22 @@ where
                             None
                         };
 
+                        let variable_key_items =
+                            variable_keys.as_deref().zip(known_items.as_deref()).and_then(|(keys, known_items)| {
+                                items_of_keys(
+                                    keys,
+                                    known_items,
+                                    parameters.as_ref().map(|(_, value)| &**value),
+                                    context,
+                                )
+                            });
+
                         // A variable key of constant keys (`foreach (['a', 'b'] as $k)`): PHPStan's
-                        // ConstantArrayType::getOffsetValueType() is the union of those keys' values.
+                        // ConstantArrayType::getOffsetValueType() is the union of those keys' values. Upstream's
+                        // `items_of_keys()` covers this outside a negated isset/key-exists; Pun keeps it there, and for
+                        // literal class-string keys.
                         let variable_keys_item = if known_item.is_none()
+                            && variable_key_items.is_none()
                             && resolved_key_text.starts_with(b"$")
                             && let Some(known_items) = known_items
                             && let Some(key_type) = block_context.locals.get(&word(resolved_key_text))
@@ -1624,6 +1723,12 @@ where
                             if known_item.0 {
                                 new_base_type_candidate.set_possibly_undefined(true, None);
                             }
+                        } else if let Some(mut variable_key_items) = variable_key_items {
+                            if has_isset && new_assertions.contains_key(&new_base_key_atom) {
+                                variable_key_items.set_possibly_undefined(true, None);
+                            }
+
+                            new_base_type_candidate = variable_key_items;
                         } else {
                             if has_empty {
                                 return None;
@@ -1649,8 +1754,9 @@ where
                                 return Some(new_base_type_candidate);
                             }
 
-                            if (has_isset || has_inverted_isset || has_inverted_key_exists)
-                                && new_assertions.contains_key(&new_base_key_atom)
+                            if has_inverted_isset
+                                || ((has_isset || has_inverted_key_exists)
+                                    && new_assertions.contains_key(&new_base_key_atom))
                             {
                                 if has_inverted_isset && new_base_key_atom == key {
                                     new_base_type_candidate = add_union_type(
@@ -1687,8 +1793,9 @@ where
                             new_base_type_candidate =
                                 get_iterable_value_parameter(existing_key_type_part, context.codebase)?;
 
-                            if (has_isset || has_inverted_isset || has_inverted_key_exists)
-                                && new_assertions.contains_key(&new_base_key_atom)
+                            if has_inverted_isset
+                                || ((has_isset || has_inverted_key_exists)
+                                    && new_assertions.contains_key(&new_base_key_atom))
                             {
                                 if has_inverted_isset && new_base_key_atom == key {
                                     new_base_type_candidate = add_union_type(
@@ -1893,10 +2000,20 @@ pub(crate) fn trigger_issue_for_impossible<A>(
     }
 
     let mut redundant = redundant;
-    if negated {
+    let negation;
+    let assertion = if negated {
+        let was_negative = not_operator;
         not_operator = !not_operator;
         redundant = !redundant;
-    }
+        if was_negative {
+            negation = assertion.get_negation();
+            &negation
+        } else {
+            assertion
+        }
+    } else {
+        assertion
+    };
 
     if redundant {
         if not_operator {
@@ -2111,6 +2228,73 @@ where
     };
 
     if parameter.constraint.is_never() { None } else { Some(TAtomic::GenericParameter(parameter)) }
+}
+
+/// Whether what is known of `$object->property` still holds after `$object` was narrowed: it is the same object, so
+/// narrowing it to a subtype keeps the property, unless the classes declare the property differently or its type
+/// names a template the narrowing may bind.
+pub(crate) fn narrowing_keeps_property(
+    codebase: &CodebaseMetadata,
+    before: Option<&TUnion>,
+    after: &TUnion,
+    object_id: &[u8],
+    property_id: &[u8],
+) -> bool {
+    let Some(before) = before else {
+        return false;
+    };
+
+    let Some(rest) = property_id.strip_prefix(object_id).and_then(|rest| rest.strip_prefix(b"->")) else {
+        return false;
+    };
+
+    let name = &rest[..rest.iter().position(|byte| matches!(byte, b'-' | b'[')).unwrap_or(rest.len())];
+    if name.is_empty() || !name.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') {
+        return false;
+    }
+
+    let property_name = concat_word!(b"$", name);
+    let mut declaring_class = None;
+    for atomic in before.types.iter().chain(after.types.iter()) {
+        let TAtomic::Object(TObject::Named(named)) = atomic else {
+            return false;
+        };
+
+        let Some(declaring) = codebase.get_declaring_property_class(named.name.as_bytes(), property_name.as_bytes())
+        else {
+            return false;
+        };
+
+        if declaring_class.is_some_and(|declaring_class| declaring_class != declaring) {
+            return false;
+        }
+
+        declaring_class = Some(declaring);
+    }
+
+    let Some(declaring_class) = declaring_class else {
+        return false;
+    };
+
+    if codebase
+        .get_declaring_property(declaring_class.as_bytes(), property_name.as_bytes())
+        .and_then(|property| property.type_metadata.as_ref())
+        .is_none_or(|type_metadata| type_metadata.type_union.has_template_types())
+    {
+        return false;
+    }
+
+    before.types.iter().all(|before_part| {
+        union_comparator::is_contained_by(
+            codebase,
+            after,
+            &TUnion::from_atomic(before_part.clone()),
+            false,
+            false,
+            false,
+            &mut ComparisonResult::new(),
+        )
+    })
 }
 
 #[cfg(test)]

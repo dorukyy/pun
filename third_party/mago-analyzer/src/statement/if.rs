@@ -47,9 +47,11 @@ use crate::context::scope::if_scope::IfScope;
 use crate::context::scope::var_has_root;
 use crate::context::scope::var_references_dynamic;
 use crate::context::utils::inherit_branch_context_properties;
+use crate::context::utils::is_plain_variable_id;
 use crate::error::AnalysisError;
 use crate::formula;
 use crate::formula::negate_or_synthesize;
+use crate::reconciler::narrowing_keeps_property;
 use crate::reconciler::reconcile_keyed_types;
 use crate::statement::analyze_statements;
 use crate::utils::conditional;
@@ -475,8 +477,13 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for If<'arena> {
 
         if let Some(new_variables) = if_scope.new_variables {
             for (variable_id, variable_type) in new_variables {
+                if variable_type.possibly_undefined() {
+                    block_context.possibly_undefined_variable_ids.insert(variable_id);
+                } else {
+                    block_context.possibly_undefined_variable_ids.remove(&variable_id);
+                }
+
                 block_context.locals.insert(variable_id, variable_type);
-                block_context.possibly_undefined_variable_ids.remove(&variable_id);
             }
         }
 
@@ -625,6 +632,7 @@ where
 
     if !reconcilable_if_types.is_empty() {
         let mut changed_variable_ids = WordSet::default();
+        let types_before = types_of(&if_block_context, reconcilable_if_types.keys());
 
         reconcile_keyed_types(
             context,
@@ -651,6 +659,13 @@ where
                     if is_derived_access_path(*variable_id, *changed_variable_id)
                         && !changed_variable_ids.contains(variable_id)
                         && !conditionally_referenced_variable_ids.contains(variable_id)
+                        && !keeps_property(
+                            context,
+                            &types_before,
+                            &if_block_context,
+                            *changed_variable_id,
+                            *variable_id,
+                        )
                     {
                         variables_to_remove.push(*variable_id);
                     }
@@ -1019,6 +1034,8 @@ where
 
     let mut newly_reconciled_variable_ids = WordSet::default();
     if !reconcilable_else_if_types.is_empty() {
+        let types_before = types_of(&else_if_block_context, reconcilable_else_if_types.keys());
+
         reconcile_keyed_types(
             context,
             &reconcilable_else_if_types,
@@ -1043,6 +1060,13 @@ where
                     if is_derived_access_path(*variable_id, *changed_variable_id)
                         && !newly_reconciled_variable_ids.contains(variable_id)
                         && !conditionally_referenced_variable_ids.contains(variable_id)
+                        && !keeps_property(
+                            context,
+                            &types_before,
+                            &else_if_block_context,
+                            *changed_variable_id,
+                            *variable_id,
+                        )
                     {
                         variables_to_remove.push(*variable_id);
                     }
@@ -1249,6 +1273,7 @@ where
 
     if !else_types.is_empty() {
         let mut changed_variable_ids = WordSet::default();
+        let types_before = types_of(else_block_context, else_types.keys());
 
         reconcile_keyed_types(
             context,
@@ -1274,6 +1299,7 @@ where
                 if is_derived_access_path(*variable_id, *changed_variable_id)
                     && !changed_variable_ids.contains(variable_id)
                     && !else_types.contains_key(variable_id)
+                    && !keeps_property(context, &types_before, else_block_context, *changed_variable_id, *variable_id)
                 {
                     variables_to_remove.push(*variable_id);
                 }
@@ -1545,13 +1571,7 @@ fn update_if_scope<'ctx, A>(
             continue;
         }
 
-        let variable_id_bytes = variable_id.as_bytes();
-        if !variable_id_bytes.starts_with(b"$")
-            || variable_id_bytes.contains(&b'[')
-            || memchr::memmem::find(variable_id_bytes, b"->").is_some()
-            || memchr::memmem::find(variable_id_bytes, b"::").is_some()
-            || variable_id_bytes.ends_with(b"()")
-        {
+        if !is_plain_variable_id(variable_id.as_bytes()) {
             continue;
         }
 
@@ -1807,6 +1827,31 @@ fn get_branch_control_flags(final_actions: &ControlActionSet) -> (bool, bool, bo
     let has_leaving_statements = has_ending_statements || !final_actions.contains(ControlAction::None);
 
     (has_ending_statements, has_break_statement, has_continue_statement, has_leaving_statements)
+}
+
+fn types_of<'key>(block_context: &BlockContext<'_>, keys: impl Iterator<Item = &'key Word>) -> WordMap<Rc<TUnion>> {
+    keys.filter_map(|key| block_context.locals.get(key).map(|union| (*key, Rc::clone(union)))).collect()
+}
+
+fn keeps_property<A>(
+    context: &Context<'_, '_, A>,
+    types_before: &WordMap<Rc<TUnion>>,
+    block_context: &BlockContext<'_>,
+    object_id: Word,
+    property_id: Word,
+) -> bool
+where
+    A: Arena,
+{
+    block_context.locals.get(&object_id).is_some_and(|after| {
+        narrowing_keeps_property(
+            context.codebase,
+            types_before.get(&object_id).map(Rc::as_ref),
+            after,
+            object_id.as_bytes(),
+            property_id.as_bytes(),
+        )
+    })
 }
 
 #[cfg(test)]

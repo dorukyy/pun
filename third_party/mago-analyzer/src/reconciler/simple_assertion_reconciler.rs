@@ -33,6 +33,7 @@ use mago_codex::ttype::comparator::ComparisonResult;
 use mago_codex::ttype::comparator::atomic_comparator;
 use mago_codex::ttype::comparator::union_comparator;
 use mago_codex::ttype::get_arraykey;
+use mago_codex::ttype::get_callable_array;
 use mago_codex::ttype::get_closed_resource;
 use mago_codex::ttype::get_empty;
 use mago_codex::ttype::get_explicit_mixed;
@@ -66,6 +67,7 @@ use crate::reconciler::Context;
 use crate::reconciler::map_concrete_generic_constraint;
 use crate::reconciler::map_generic_constraint_or_else;
 use crate::reconciler::refine_array_key;
+use crate::reconciler::simple_negated_assertion_reconciler::reconcile_falsy_or_empty;
 use crate::reconciler::simple_negated_assertion_reconciler::subtract_null;
 use crate::reconciler::trigger_issue_for_impossible;
 
@@ -95,28 +97,39 @@ where
             if existing_var_type.types.iter().any(|atomic| matches!(atomic, TAtomic::Mixed(mixed) if mixed.get_subtracted_type().is_some())) {
                 return Some(intersect_union_types(existing_var_type, &wrap_atomic(assertion_type.clone()), context.codebase).unwrap_or_else(get_never));
             }
-            // MethodExistsTypeSpecifyingExtension: method_exists() of a value that is not a string specifies
-            // `(object&hasMethod(m))|class-string`
-            if matches!(assertion_type, TAtomic::Object(TObject::HasMethod(_))) {
-                return Some(TUnion::from_vec(vec![
+            // `method_exists()` also holds for the name of a class with that method.
+            let asserted_type = if matches!(assertion_type, TAtomic::Object(TObject::HasMethod(_))) {
+                TUnion::from_vec(vec![
                     assertion_type.clone(),
-                    TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::Any { kind: TClassLikeStringKind::Class })),
-                ]));
-            }
-
-            let asserted_type = wrap_atomic(assertion_type.clone());
+                    TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::class_string())),
+                ])
+            } else {
+                wrap_atomic(assertion_type.clone())
+            };
             if let [TAtomic::Mixed(mixed)] = existing_var_type.types.as_ref()
-                && mixed.is_truthy()
                 && !assertion.has_equality()
             {
-                return Some(reconcile_truthy_or_non_empty(
-                    context,
-                    &Assertion::Truthy,
-                    &asserted_type,
-                    None,
-                    false,
-                    None,
-                ));
+                if mixed.is_truthy() {
+                    return Some(reconcile_truthy_or_non_empty(
+                        context,
+                        &Assertion::Truthy,
+                        &asserted_type,
+                        None,
+                        false,
+                        None,
+                    ));
+                }
+
+                if mixed.is_falsy() {
+                    return Some(reconcile_falsy_or_empty(
+                        context,
+                        &Assertion::Falsy,
+                        &asserted_type,
+                        None,
+                        false,
+                        None,
+                    ));
+                }
             }
 
             return Some(asserted_type);
@@ -866,6 +879,10 @@ where
                 let element_type = if let Some((key_parameter, value_parameter)) = parameters {
                     if !key_parameter.has_int() && !key_parameter.is_mixed() {
                         did_remove_type = true;
+                        if !is_non_empty && !*non_empty && known_items.is_none() {
+                            acceptable_types.push(TAtomic::Array(TArray::Keyed(TKeyedArray::new())));
+                        }
+
                         continue 'outer;
                     }
 
@@ -2034,6 +2051,7 @@ where
 
             if needs_replacement {
                 existing_var_type.remove_type(atomic);
+                let new_known_count = if exact { Some(count) } else { known_count.map(|_| count) };
                 // TypeSpecifier::specifyTypesForCountFuncCall(): a list of a constant size below
                 // ConstantArrayTypeBuilder::ARRAY_COUNT_LIMIT is the shape of its offsets' value types
                 if exact && count < 256 && !element_type.is_never() {
@@ -2044,14 +2062,30 @@ where
                     list.callable = callable.clone();
                     existing_var_type.types.to_mut().push(TAtomic::Array(TArray::List(list)));
                 } else if !element_type.is_never() {
-                    let new_known_count = if exact { Some(count) } else { known_count.map(|_| count) };
-
                     existing_var_type.types.to_mut().push(TAtomic::Array(TArray::List(TList {
                         callable: callable.clone(),
                         element_type: Arc::clone(element_type),
                         known_elements: known_elements.clone(),
                         known_count: new_known_count,
                         non_empty: true,
+                    })));
+                } else if let Some(known_elements) = known_elements
+                    && known_count.is_none()
+                    && count <= known_elements.len()
+                    && (!exact || known_elements.values().filter(|(optional, _)| !optional).count() <= count)
+                {
+                    let known_elements = known_elements
+                        .iter()
+                        .filter(|(index, _)| !exact || **index < count)
+                        .map(|(index, (optional, value))| (*index, (*optional && *index >= count, value.clone())))
+                        .collect();
+
+                    existing_var_type.types.to_mut().push(TAtomic::Array(TArray::List(TList {
+                        callable: callable.clone(),
+                        element_type: Arc::clone(element_type),
+                        known_elements: Some(Arc::new(known_elements)),
+                        known_count: new_known_count,
+                        non_empty: count > 0,
                     })));
                 }
 
@@ -2070,8 +2104,7 @@ where
             // a shape whose size is never `count` (getArraySize() is no) goes
             if parameters.is_none()
                 && let Some(items) = known_items
-                && (count > items.len()
-                    || exact && count < items.values().filter(|(optional, _)| !optional).count())
+                && (items.len() < count || (exact && items.values().filter(|(optional, _)| !optional).count() > count))
             {
                 existing_var_type.remove_type(atomic);
                 continue;
@@ -2092,6 +2125,9 @@ where
                     known_non_list: *known_non_list,
                 })));
             }
+        } else if atomic.is_null() {
+            existing_var_type.remove_type(atomic);
+            did_remove_type = true;
         }
     }
 
@@ -2144,10 +2180,34 @@ where
             countable_types.push(TAtomic::Object(TObject::Named(countable)));
 
             redundant = false;
+        } else if let TAtomic::Callable(_) = atomic {
+            countable_types.push(get_callable_array());
+
+            let mut countable = TNamedObject::new(word("Countable"));
+            countable.add_intersection_type(atomic.clone());
+            countable_types.push(TAtomic::Object(TObject::Named(countable)));
+
+            redundant = false;
         } else if let TAtomic::Iterable(iterable) = atomic {
-            if iterable.key_type.is_array_key() || iterable.key_type.is_int() || iterable.key_type.is_any_string() {
+            let key_type = iterable.get_key_type();
+            let array_key_type = if key_type.is_mixed() {
+                Some(get_arraykey())
+            } else {
+                union_comparator::is_contained_by(
+                    context.codebase,
+                    key_type,
+                    &get_arraykey(),
+                    false,
+                    false,
+                    false,
+                    &mut ComparisonResult::new(),
+                )
+                .then(|| key_type.clone())
+            };
+
+            if let Some(array_key_type) = array_key_type {
                 countable_types.push(TAtomic::Array(TArray::Keyed(TKeyedArray::new_with_parameters(
-                    Arc::new(iterable.get_key_type().clone()),
+                    Arc::new(array_key_type),
                     Arc::new(iterable.get_value_type().clone()),
                 ))));
             }
@@ -2639,9 +2699,21 @@ where
             TAtomic::Object(TObject::Named(_) | TObject::Any) => {
                 acceptable_types.push(atomic);
             }
-            TAtomic::Scalar(TScalar::String(s)) if !s.is_known_literal() => {
-                if let ArrayKey::Integer(_) = key_name {
-                    acceptable_types.push(atomic);
+            TAtomic::Scalar(TScalar::String(s)) => {
+                if let ArrayKey::Integer(offset) = key_name {
+                    let min_length = if offset < 0 { offset.unsigned_abs() } else { offset.unsigned_abs() + 1 };
+                    let keep = match s.get_known_literal_value() {
+                        Some(value) => value.len() as u64 >= min_length,
+                        None => {
+                            s.is_non_empty = true;
+                            s.is_truthy |= min_length > 1;
+                            true
+                        }
+                    };
+
+                    if keep {
+                        acceptable_types.push(atomic);
+                    }
                 }
             }
             TAtomic::Scalar(TScalar::Generic | TScalar::ArrayKey) if matches!(key_name, ArrayKey::Integer(_)) => {

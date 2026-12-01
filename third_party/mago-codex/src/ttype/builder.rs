@@ -542,22 +542,7 @@ pub fn get_union_from_type(
             TAtomic::Object(TObject::Named(TNamedObject::new(word("Closure")))),
             TAtomic::Object(TObject::new_has_method(word("__invoke"))),
         ]),
-        Type::CallableArray(_) => wrap_atomic(TAtomic::Array(TArray::List(TList {
-            element_type: Arc::new(get_never()),
-            known_elements: Some(Arc::new(BTreeMap::from([
-                (
-                    0,
-                    (
-                        false,
-                        TUnion::from_vec(vec![TAtomic::Object(TObject::Any), TAtomic::Scalar(TScalar::class_string())]),
-                    ),
-                ),
-                (1, (false, get_non_empty_string())),
-            ]))),
-            known_count: None,
-            non_empty: true,
-            callable: None,
-        }))),
+        Type::CallableArray(_) => wrap_atomic(get_callable_array()),
         Type::StringableObject(_) => {
             wrap_atomic(TAtomic::Object(TObject::Named(TNamedObject::new(word("Stringable")))))
         }
@@ -772,7 +757,13 @@ fn get_reference_class_name(
 fn get_array_key_from_shape_key(key: &ShapeKey<'_>, scope: &NamespaceScope, classname: Option<Word>) -> ArrayKey {
     match key {
         ShapeKey::String { value, raw, .. } => {
-            let value = raw.map_or_else(|| word(value), |raw| word(pun_tokens::php_compat::unescape_phpdoc_string(raw)));
+            // Pun: a quoted key (`raw` keeps its quotes) is decoded with PHPStan's StringUnescaper; a bare key is
+            // read as written.
+            let value = if matches!(raw.first(), Some(b'\'' | b'"')) {
+                word(pun_tokens::php_compat::unescape_phpdoc_string(raw))
+            } else {
+                word(value)
+            };
             ArrayKey::from_string(value)
         }
         ShapeKey::Integer { value, .. } => ArrayKey::Integer(*value),
@@ -965,7 +956,7 @@ fn get_object_from_type(
             // Pun: a bare key naming a template (`object{TKey: int}`) refers to it, as in PHPStan's TypeNodeResolver
             ShapeKey::String { value, raw, .. } => {
                 let key = word(unescape_shape_key(value));
-                if raw.is_none()
+                if !matches!(raw.first(), Some(b'\'' | b'"'))
                     && let Some(defining_entities) = type_context.get_template_definition(key)
                 {
                     template_keys.insert(key, wrap_atomic(get_template_atomic(defining_entities, key)));
@@ -1430,19 +1421,46 @@ fn get_class_string_type(
                     TAtomic::Object(TObject::Any) => {
                         class_strings.push(TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::any(kind))));
                     }
+                    TAtomic::Callable(TCallable::Signature(signature)) if signature.is_closure() => {
+                        class_strings.push(TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::of_type(
+                            kind,
+                            TAtomic::Object(TObject::Named(TNamedObject::new(word("Closure")))),
+                        ))));
+                    }
                     TAtomic::GenericParameter(TGenericParameter {
                         parameter_name,
                         defining_entity,
                         constraint: nested_constraint,
                         ..
                     }) => {
+                        let class_strings_before = class_strings.len();
                         for constraint_atomic in Arc::unwrap_or_clone(nested_constraint).types.into_owned() {
+                            if matches!(
+                                constraint_atomic,
+                                TAtomic::Null
+                                    | TAtomic::Void
+                                    | TAtomic::Never
+                                    | TAtomic::Scalar(_)
+                                    | TAtomic::Array(_)
+                                    | TAtomic::Resource(_)
+                            ) {
+                                continue;
+                            }
+
                             class_strings.push(TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::generic(
                                 kind,
                                 parameter_name,
                                 defining_entity,
                                 constraint_atomic,
                             ))));
+                        }
+
+                        if class_strings.len() == class_strings_before {
+                            return Err(TypeError::InvalidType(
+                                kind.to_string(),
+                                format!("class string parameter must target an object type, found `{parameter_name}`."),
+                                span,
+                            ));
                         }
                     }
                     _ => {

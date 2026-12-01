@@ -623,6 +623,40 @@ where
             if array_creation_info.finite_key_indexes.is_some() && !array_creation_info.degraded_finite_keys {
                 degrade_finite_array(&mut array_creation_info);
             }
+            // A literal or range key the builder above could not enumerate may still repeat an earlier key, which it
+            // then overwrites.
+            let key_is_finite = key_type.types.iter().all(|atomic| {
+                matches!(atomic, TAtomic::Scalar(TScalar::Integer(TInteger::Literal(_) | TInteger::Range(..))))
+                    || atomic.get_literal_string_value().is_some()
+            });
+
+            if !item_is_list_item && key_is_finite {
+                for (property_key, (_, property_type)) in &mut array_creation_info.property_types {
+                    let property_key_type = match property_key {
+                        ArrayKey::Integer(integer) => get_literal_int(*integer),
+                        ArrayKey::String(string) => {
+                            TUnion::from_atomic(TAtomic::Scalar(TScalar::String(TString::known_literal(*string))))
+                        }
+                        _ => continue,
+                    };
+
+                    if union_comparator::can_expression_types_be_identical(
+                        context.codebase,
+                        &property_key_type,
+                        &key_type,
+                        false,
+                        false,
+                    ) {
+                        *property_type = combine_union_types(
+                            property_type,
+                            &value_type,
+                            context.codebase,
+                            context.settings.combiner_options(),
+                        );
+                    }
+                }
+            }
+
             array_creation_info.can_create_objectlike = false;
             array_creation_info.item_key_atomic_types.extend(key_type.types.into_owned());
             array_creation_info.item_value_atomic_types.extend(value_type.types.into_owned());
@@ -1028,8 +1062,6 @@ fn handle_variadic_array_element<'arena, A>(
 
                 let Some((iterable_key, iterable_value)) = get_iterable_parameters(atomic, context.codebase) else {
                     array_creation_info.can_create_objectlike = false;
-                    // Pun: the keys of what is unpacked are unknown, so the literal is no list (PHPStan's
-                    // InitializerExprTypeResolver::getArrayType gives `[...$mixed]` `array<mixed>`)
                     array_creation_info.is_list = false;
                     array_creation_info.item_key_atomic_types.push(TAtomic::Scalar(TScalar::ArrayKey));
                     array_creation_info.item_value_atomic_types.push(TAtomic::Mixed(TMixed::new()));

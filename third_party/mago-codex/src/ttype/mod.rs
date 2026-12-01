@@ -794,6 +794,27 @@ pub fn get_non_empty_uppercase_string() -> TUnion {
     TUnion::from_single(Cow::Borrowed(NON_EMPTY_UPPERCASE_STRING_ATOMIC))
 }
 
+/// The `callable-array` type: `list{object|class-string, non-empty-string}`.
+#[must_use]
+pub fn get_callable_array() -> TAtomic {
+    TAtomic::Array(TArray::List(TList {
+        element_type: Arc::new(get_never()),
+        known_elements: Some(Arc::new(std::collections::BTreeMap::from([
+            (
+                0,
+                (
+                    false,
+                    TUnion::from_vec(vec![TAtomic::Object(TObject::Any), TAtomic::Scalar(TScalar::class_string())]),
+                ),
+            ),
+            (1, (false, get_non_empty_string())),
+        ]))),
+        known_count: None,
+        non_empty: true,
+        callable: None,
+    }))
+}
+
 #[inline]
 #[must_use]
 pub fn get_non_empty_string() -> TUnion {
@@ -1525,6 +1546,11 @@ fn intersect_atomic_types(
     codebase: &CodebaseMetadata,
     intersection_performed: &mut bool,
 ) -> Option<TAtomic> {
+    if type_1 == type_2 {
+        *intersection_performed = true;
+        return Some(type_1.clone());
+    }
+
     if let (TAtomic::Scalar(TScalar::Integer(t1_int)), TAtomic::Scalar(TScalar::Integer(t2_int))) = (type_1, type_2) {
         let (min1, max1) = t1_int.get_bounds();
         let (min2, max2) = t2_int.get_bounds();
@@ -2394,7 +2420,12 @@ pub fn get_iterator_method_return_type(
 mod tests {
     use std::rc::Rc;
 
+    use mago_word::word;
+
     use crate::metadata::CodebaseMetadata;
+    use crate::ttype::atomic::TAtomic;
+    use crate::ttype::atomic::object::TObject;
+    use crate::ttype::atomic::object::named::TNamedObject;
     use crate::ttype::combiner::CombinerOptions;
     use crate::ttype::flags::UnionFlags;
     use crate::ttype::union::TUnion;
@@ -2410,6 +2441,7 @@ mod tests {
     use super::get_mixed;
     use super::get_never;
     use super::get_string;
+    use super::intersect_union_types;
 
     fn assert_exact(actual: &TUnion, expected: &TUnion) {
         assert_eq!(actual.types, expected.types);
@@ -2524,6 +2556,18 @@ mod tests {
                 assert!(Rc::ptr_eq(&actual, &first));
             }
         }
+    }
+
+    #[test]
+    fn repeated_intersection_with_the_same_object_does_not_grow() {
+        let codebase = CodebaseMetadata::new();
+        let array_access = TUnion::from_atomic(TAtomic::Object(TObject::Named(TNamedObject::new(word("ArrayAccess")))));
+        let mut narrowed = Some(array_access.clone());
+        for _ in 0..3 {
+            narrowed = narrowed.and_then(|narrowed| intersect_union_types(&narrowed, &array_access, &codebase));
+        }
+
+        assert_eq!(narrowed.map(|narrowed| narrowed.types), Some(array_access.types));
     }
 
     #[test]

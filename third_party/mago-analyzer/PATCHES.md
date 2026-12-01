@@ -1,22 +1,93 @@
-# Mago analyzer 1.61.0: maintained patches
+# Mago analyzer 1.62.0: maintained patches
 
 ## Source
 
 This directory contains the library source and normalized manifest from the published
-`mago-analyzer` 1.61.0 package. The package's `.cargo_vcs_info.json` identifies upstream
-revision `08934a6e3925cc1c836041efc931505330911f6e`, directory `crates/analyzer`:
+`mago-analyzer` 1.62.0 package. The package's `.cargo_vcs_info.json` identifies upstream
+revision `a3b664d613131d9df140c51977c1e3fc633d3baa`, directory `crates/analyzer`:
 
-<https://github.com/carthage-software/mago/tree/08934a6e3925cc1c836041efc931505330911f6e/crates/analyzer>
+<https://github.com/carthage-software/mago/tree/a3b664d613131d9df140c51977c1e3fc633d3baa/crates/analyzer>
 
 The crates.io package checksum is
-`2deabc20e385488401cc63f373ad7ad3cdf81d26079a3902aaa391f82f81dd37`.
+`e15b8f988c15b79275b75d4b7a28a1d57f8dd9819fe91e16ff2727ce4a8b53d1`.
 `LICENSE-MIT` and `LICENSE-APACHE` come from the same upstream revision.
 
 The copy excludes registry bookkeeping, the package lockfile, upstream test fixtures,
 and benchmarks. The manifest removes those test targets and their development dependencies,
 except `indoc`, which the inline loop-convergence tests need.
-Every sibling `mago-*` dependency remains pinned to `=1.61.0`.
+Every sibling `mago-*` dependency remains pinned to `=1.62.0`.
 The root manifest patches `mago-analyzer` and `mago-codex`, excluding both directories from Pun's workspace members.
+
+
+## Superseded by upstream 1.62.0
+
+These patches, or the named parts of them, were removed in the 1.62.0 merge because upstream now ships the behaviour.
+
+- "Unpacked appends that may add nothing": upstream's `appends_only_possibly_empty_values()` in
+  `invocation/post_process.rs` (0553acd4).
+- "Templates of the calling scope are not inferred by a call", the function name: upstream calls it
+  `is_calling_scope_template()` (139b2a2a). Pun keeps its body, which covers every template of the calling scope as
+  PHPStan's TemplateTypeArgumentStrategy does; upstream's covers only class-like parents.
+- "Unpacking a value of unknown keys into an array literal": upstream sets `is_list = false` the same way.
+- "Literal integer division overflow", the division part: upstream's `expression/binary/arithmetic.rs` gives a float
+  literal for every inexact int division, as PHPStan's `getDivType` (980c5527), and uses `checked_div`/`checked_rem`
+  (0f4b50ef). The `PHP_INT_MIN % -1` part stays.
+- "Inference at level max on an application", the `get_coalesced_count_argument_id()` bullet: upstream's function
+  (339d9da), which also rejects an unpacked argument. The `!=` and `DoesNotHaveExactCount` call sites stay.
+- "method_exists() of mixed": upstream's asserted type in `reconciler/simple_assertion_reconciler.rs`.
+- "Overwriting assertions and count narrowing on list shapes", the sentence on a sealed shape whose size can never be
+  N: upstream has the same predicate.
+
+## Mago 1.62.0 changes rejected for PHPStan parity
+
+- `expression/call/method_call.rs`: the in-place non-null narrowing of a nullsafe receiver for later calls
+  (4c5ec281). "Nullsafe calls restore shallow receiver devices" drops it for the ensure device.
+- `invocation/post_process.rs` `apply_this_out_type()` (4c5ec281): Pun assigns `@phpstan-this-out` unconditionally
+  earlier, as PHPStan's MethodCallHandler; applying it twice could undo assertion narrowing.
+- `expression/call/mod.rs`: the per-target locals reset and merge (2835c829). "Invocation operands have one physical
+  evaluation" already evaluates arguments once.
+- `invocation/arguments.rs`: write-back of a `mixed` argument to `end()`/`reset()`/`next()`/`prev()`. PHPStan's
+  `&rw_array_arg` only reads it.
+- `invocation/template_inference.rs`: a `never` input binding nested templates to `never` (dc3be503). PHPStan gives
+  `Opt<mixed>` and "Unable to resolve the template type" for upstream's own `Opt::orElse(fn () => throw …)` case.
+- `resolver/method.rs`: `encountered_null` for a possibly undefined nullsafe receiver (74245e94). Only its
+  `possibly_undefined_from_try()` term is kept.
+- `expression/assignment/array_assignment.rs`: `false` becoming `null` in an offset write's container (f6114fc2).
+- `expression/binary/null_coalesce.rs`: restoring the pre-RHS locals when the right side is `never` (2e273eec).
+  Pun's scope join already drops a `never` side ("Assignment certainty and null-coalesce scopes").
+- `expression/clone.rs`: object-only clone results (fddfe35e, 8358246f). Pun keeps `resolve_clone_type()`, a port
+  of PHPStan's `CloneHandler::resolveCloneType`.
+- `expression/throw.rs` and `statement/try.rs`: the `catch_scope` locals merge (abf92e8b) and finally re-walk
+  (8df085e). "PHPStan variable scope transfers" models catch and finally with throw points.
+- `expression/unary.rs`: `(int)` keeping a template whenever every bound is an int (8b842a79). Pun keeps it only for
+  a single int bound.
+- `utils/expression/array.rs`: a non-empty string at offset 0 or -1 counting as set (d2d49bc1).
+  `AccessoryNonEmptyStringType::hasOffsetValueType` is always maybe.
+- `utils/expression/mod.rs` `merge_conditional_locals()` (dd25d802): Pun deleted the function.
+- `formula.rs`: the `$lhs ?? false` falsy-branch formula (348a3c3). It still narrows the falsy branch, which PHPStan
+  does not.
+- `reconciler/simple_assertion_reconciler.rs`: `isset()` narrowing a `mixed` holder to a keyed array (PHPStan never
+  specifies a MixedType holder).
+- `statement/function_like/mod.rs`: the int-not-in-float guard in `fits_declared()`, which Pun's closure return
+  inference no longer has.
+- `statement/loop/foreach.rs`: skipping the body for a `never` key or value (cb16b58). Pun keeps an empty array's
+  key and value `never` ("Inference on a Larastan application").
+- `statement/loop/mod.rs`: re-walking a `for` loop's update expressions inside `record` ("A for loop's update
+  expressions on the last pass").
+
+## Mago 1.62.0 merge adaptations
+
+- `expression/array.rs`: upstream's widening of a key that may repeat an earlier one (548a6ae4) runs only in Pun's
+  general-key branch; finite keys still go through `set_finite_array_offset()`.
+- `expression/constant_access.rs`: Pun's constant selection passes upstream's new `php_version` argument.
+  `plugin/libraries/stdlib/constant.rs` passes PHP 8.3, since providers get no version; only `PHP_ZTS` and
+  `PHP_DEBUG` differ, and 8.3 keeps their 1.61 type.
+- `reconciler/mod.rs`: upstream's `items_of_keys()` takes Pun's `KnownItems`, and runs before Pun's
+  `variable_keys_item` branch, which is now the fallback.
+- `statement/loop/mod.rs`: upstream's continue-only variables (e2518b6) join Pun's possibly-undefined exit type, and
+  its `nested_loop_variables` gate (39f1b93) combines with Pun's `repeated_variables` pass.
+- `statement/unset.rs`: upstream's `in_array` fact forgetting (c99fec3) runs in Pun's `write_back()`.
+- `TList` literals that upstream added carry Pun's `callable` field.
 
 ## Superseded by upstream 1.58.0–1.61.0
 
@@ -3700,11 +3771,6 @@ B-false types, and the other way round. After `if ($n >= 10 && ! $u->v) { return
 As buildConditionalHolderRecipe(), the condition is the side's falsey narrowing: a side whose falsey narrowing names
 several expressions (a disjunction such as `($a && $b) || $c`) builds no holder.
 
-## method_exists() of mixed
-
-`reconciler/simple_assertion_reconciler.rs` `reconcile()`: MethodExistsTypeSpecifyingExtension specifies a mixed value
-as `(object&hasMethod(m))|class-string`.
-
 ## array_key_exists() of mixed
 
 `reconciler/simple_assertion_reconciler.rs` `reconcile_has_array_key()` and
@@ -4338,16 +4404,6 @@ PHPStan's CoalesceHandler specifies the fetch on the isset-success edge too, and
 `$row->item_id ?? 'none'` on a `mixed` `$row`, `$row->item_id` stays `mixed`. Pun's `no-always-true-if` port read
 `!($row->item_id !== null)` in a loop as always true from the leftover `null`
 (`crates/pun-lint/tests/rector/RemoveAlwaysTrueIfConditionRector/Oracle/skip_coalesced_property_in_loop.php.inc`).
-## Unpacked appends that may add nothing
-
-`invocation/post_process.rs` `appends_only_possibly_empty_values()`: the prelude's `@param-out` for `array_push()` and
-`array_unshift()` always makes the array non-empty. PHPStan's
-`FuncCallScopeEffectsHelper::getArrayFunctionAppendingType()` instead marks each unpacked value optional when the
-unpacked array may be empty, so `array_unshift($pending, ...($tree[$node] ?? []))` leaves a possibly empty
-`$pending` possibly empty. When every value argument is unpacked from a possibly empty array and the array itself may
-be empty, the out type now also allows `array{}`. Without it, `while ($pending !== [])` around `array_shift()` was
-reported always true and the code after the loop unreachable (shipfastlabs/pun#38, item 1). Covered by
-`crates/pun-analyse/tests/unpacked_appends.rs`, whose expectations are PHPStan 2.3.5's.
 ## `collection-of` returns that hold a template
 
 `invocation/resolver.rs` `resolve_union()`: a `collection-of` atom left in a call's resolved return type because its
@@ -4627,14 +4683,6 @@ gives `Builder<Report>|Builder<Review>` (shipfastlabs/pun#172). The magic method
 `undocumented_target()`. `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunNestedEagerLoadTest.json` covers it
 against PHPStan 2.3.7 with Larastan 3.15.0.
 
-## Unpacking a value of unknown keys into an array literal
-
-`expression/array.rs` `handle_variadic_array_element()`: unpacking a value with no iterable parameters (`mixed`, such
-as `...config('x', [])`) makes the literal no list. It was `list`, so string keys were impossible: the result was
-rejected where `array<string, ...>` is expected, and `$merged['react'] ?? null` was reported as an offset that does
-not exist (shipfastlabs/pun#160). PHPStan's InitializerExprTypeResolver::getArrayType() gives `[...$mixed]`
-`array<mixed>`.
-
 ## Class-string narrowing by an interface that requires the class
 
 `reconciler/assertion_reconciler.rs` `intersect_atomic_with_atomic()`: as for objects (shipfastlabs/pun#137), `class-string<Model>`
@@ -4677,7 +4725,7 @@ calls are still not remembered. `assertion.rs` `scrape_assertions()` and `formul
 
 ## Templates of the calling scope are not inferred by a call
 
-`invocation/template_inference.rs` `is_argument_template()`: a call binds no bound to a template of the calling scope
+`invocation/template_inference.rs` `is_calling_scope_template()`: a call binds no bound to a template of the calling scope
 (one in `Context::type_resolution_context`) that is not one of the callee's own templates. Such a template reaches a
 parameter type through the receiver: `callable($this)` of `Conditionable::when()` called on a `Builder<TRow>` is
 `callable(Builder<TRow>)`, and a closure taking a native `Builder $rows` (`Builder<Model>`) bound `TRow` to `Model`,

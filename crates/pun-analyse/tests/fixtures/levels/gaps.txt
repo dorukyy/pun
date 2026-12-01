@@ -493,7 +493,6 @@
 # class's use of its enclosing method's template are not resolved; Closure::bind() returns ?Closure (no dynamic return type extension)
 # class's use of its enclosing method's template are not resolved
 # an-types: binary operations where Mago's types differ (str_replace(), DateInterval::format() and unknown functions' return types, comparisons that narrow a float, a benevolent union plus an array, an array offset's value)
-2 Operators/InvalidBinaryOperationRuleTest::testRule
 2 Operators/InvalidBinaryOperationRuleTest::testBug5309
 2 Operators/InvalidBinaryOperationRuleTest::testBenevolentUnion
 2 Operators/InvalidBinaryOperationRuleTest::testBug1452
@@ -652,10 +651,6 @@
 1 Variables/EmptyRuleTest::testBug6974TreatPhpDocTypesAsCertain
 4 Variables/EmptyRuleTest::testBug6974
 4 Variables/EmptyRuleTest::testBug6974TreatPhpDocTypesAsCertain
-# a falsy isset() of an offset that is always set and not nullable makes the key optional (`dim?: 1`) instead of
-# making the branch impossible, so the later message describes the array differently
-4 Variables/IssetRuleTest::testRule
-4 Variables/IssetRuleTest::testRuleWithoutTreatPhpDocTypesAsCertain
 # switch case conditions are not evaluated in order (an assignment in an earlier case condition, an always-true case
 # condition that makes the later cases unreachable), and `while (true)` keeps $a undefined after a `continue` branch
 1 Variables/IssetRuleTest::testVariableCertaintyInIsset

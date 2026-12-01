@@ -18,6 +18,7 @@ use mago_codex::identifier::function_like::FunctionLikeIdentifier;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::function_like::ReflectedSideEffects;
 use mago_codex::ttype::TType;
+use mago_codex::ttype::TypeRef;
 use mago_codex::ttype::add_union_type;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::array::TArray;
@@ -26,6 +27,7 @@ use mago_codex::ttype::atomic::array::keyed::TKeyedArray;
 use mago_codex::ttype::atomic::array::list::TList;
 use mago_codex::ttype::atomic::callable::TCallable;
 use mago_codex::ttype::atomic::generic::TGenericParameter;
+use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::resource::TResource;
 use mago_codex::ttype::atomic::scalar::TScalar;
 use mago_codex::ttype::atomic::scalar::bool::TBool;
@@ -33,6 +35,7 @@ use mago_codex::ttype::combiner::CombinerOptions;
 use mago_codex::ttype::comparator::ComparisonResult;
 use mago_codex::ttype::comparator::union_comparator::can_expression_types_be_identical;
 use mago_codex::ttype::comparator::union_comparator::is_contained_by;
+use mago_codex::ttype::expander::StaticClassType;
 use mago_codex::ttype::expander::TypeExpansionOptions;
 use mago_codex::ttype::expander::expand_union;
 use mago_codex::ttype::get_array_parameters;
@@ -957,29 +960,6 @@ fn openssl_encrypt_tag(
     Some(TUnion::from_vec(types))
 }
 
-/// FuncCallScopeEffectsHelper::getArrayFunctionAppendingType(): `array_push()` and `array_unshift()` with only
-/// unpacked values that may be empty may add nothing, so a possibly empty array stays possibly empty. The stub's
-/// `@param-out` always makes it non-empty.
-fn appends_only_possibly_empty_values(invocation: &Invocation<'_, '_, '_>, artifacts: &AnalysisArtifacts, array_type: &TUnion) -> bool {
-    let is_appending = matches!(
-        invocation.target.get_function_like_identifier(),
-        Some(FunctionLikeIdentifier::Function(name))
-            if name.as_bytes().eq_ignore_ascii_case(b"array_push") || name.as_bytes().eq_ignore_ascii_case(b"array_unshift")
-    );
-    let values = invocation.arguments_source.get_arguments().into_iter().skip(1).collect::<Vec<_>>();
-
-    is_appending
-        && !values.is_empty()
-        && !array_type.types.iter().all(TAtomic::is_non_empty_array)
-        && values.iter().all(|argument| {
-            argument.is_unpacked()
-                && !argument
-                    .value()
-                    .and_then(|value| artifacts.get_expression_type(value))
-                    .is_some_and(|value_type| value_type.types.iter().all(TAtomic::is_non_empty_array))
-        })
-}
-
 /// Unpacking an array into by-reference parameters binds each of its values, so the out type replaces the values.
 fn with_unpacked_values(array_type: &TUnion, value_type: TUnion, codebase: &CodebaseMetadata) -> TUnion {
     let value_type = Arc::new(value_type);
@@ -1007,6 +987,36 @@ fn with_unpacked_values(array_type: &TUnion, value_type: TUnion, codebase: &Code
             })
             .collect(),
     )
+}
+
+/// FuncCallScopeEffectsHelper::getArrayFunctionAppendingType(): `array_push()` and `array_unshift()` with only
+/// unpacked values that may be empty may add nothing, so a possibly empty array stays possibly empty. The stub's
+/// `@param-out` always makes it non-empty.
+fn appends_only_possibly_empty_values(
+    invocation: &Invocation<'_, '_, '_>,
+    artifacts: &AnalysisArtifacts,
+    array_type: &TUnion,
+) -> bool {
+    let is_appending = matches!(
+        invocation.target.get_function_like_identifier(),
+        Some(FunctionLikeIdentifier::Function(name))
+            if name.as_bytes().eq_ignore_ascii_case(b"array_push") || name.as_bytes().eq_ignore_ascii_case(b"array_unshift")
+    );
+
+    if !is_appending || array_type.types.iter().all(TAtomic::is_non_empty_array) {
+        return false;
+    }
+
+    let arguments = invocation.arguments_source.get_arguments();
+
+    arguments.len() > 1
+        && arguments.iter().skip(1).all(|argument| {
+            argument.is_unpacked()
+                && !argument
+                    .value()
+                    .and_then(|value| artifacts.get_expression_type(value))
+                    .is_some_and(|value_type| value_type.types.iter().all(TAtomic::is_non_empty_array))
+        })
 }
 
 pub(crate) fn update_by_reference_argument_types<'ctx, 'arena, A>(
@@ -1126,7 +1136,8 @@ where
             }
 
             if parameter_offset == 0 && appends_only_possibly_empty_values(invocation, artifacts, &argument_type) {
-                new_type = add_union_type(new_type, &get_empty_keyed_array(), context.codebase, CombinerOptions::default());
+                new_type =
+                    add_union_type(new_type, &get_empty_keyed_array(), context.codebase, CombinerOptions::default());
             }
 
             new_type.set_by_reference(true);
@@ -1684,6 +1695,41 @@ fn is_superglobal_name(name: &[u8]) -> bool {
     )
 }
 
+/// `static` in an assertion of a call through an object whose class may have subclasses is the
+/// runtime class of that object, not the class itself.
+fn keep_late_static<A>(
+    context: &Context<'_, '_, A>,
+    invocation: &Invocation<'_, '_, '_>,
+    assertion_atomic: &TAtomic,
+    mut resolved: TUnion,
+) -> TUnion
+where
+    A: Arena,
+{
+    let is_late_static = |atomic: &TAtomic| matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.is_static);
+    if let Some(method_context) = invocation.target.get_method_context()
+        && let StaticClassType::Object(TObject::Named(receiver)) = &method_context.class_type
+        && !receiver.is_static
+        && (is_late_static(assertion_atomic)
+            || assertion_atomic
+                .any_child_node(|node| matches!(node, TypeRef::Atomic(atomic) if is_late_static(atomic))))
+        && context
+            .codebase
+            .get_class_like(receiver.name.as_bytes())
+            .is_some_and(|class| !class.flags.is_final() && !class.kind.is_enum())
+    {
+        for atomic in resolved.types.to_mut() {
+            if let TAtomic::Object(TObject::Named(named)) = atomic
+                && named.name.as_bytes().eq_ignore_ascii_case(receiver.name.as_bytes())
+            {
+                named.is_static = true;
+            }
+        }
+    }
+
+    resolved
+}
+
 fn resolve_invocation_assertion<'ctx, 'arena, A>(
     context: &mut Context<'ctx, 'arena, A>,
     block_context: &mut BlockContext<'ctx>,
@@ -1776,12 +1822,17 @@ where
                         continue;
                     };
 
-                    let resolved_assertion_type = resolve_invocation_type(
+                    let resolved_assertion_type = keep_late_static(
                         context,
                         invocation,
-                        template_result,
-                        parameters,
-                        TUnion::from_atomic(assertion_atomic.to_owned()),
+                        assertion_atomic,
+                        resolve_invocation_type(
+                            context,
+                            invocation,
+                            template_result,
+                            parameters,
+                            TUnion::from_atomic(assertion_atomic.to_owned()),
+                        ),
                     );
 
                     if !resolved_assertion_type.is_never() {
@@ -1803,11 +1854,18 @@ where
                         let assertion_loses_template_precision =
                             derived_assertion_loses_template_precision(assertion_atomic);
 
+                        let has_late_static = |union: &TUnion| {
+                            union.types.iter().any(
+                                |atomic| matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.is_static),
+                            )
+                        };
+
                         if always_redundant
                             && let Some(asserted_type) = &asserted_type
                             && !asserted_type.is_mixed()
                             && !resolved_assertion_type.has_template()
                             && !assertion_loses_template_precision
+                            && (has_late_static(asserted_type) || !has_late_static(&resolved_assertion_type))
                         {
                             let mut comparison_result = ComparisonResult::default();
                             let is_subtype = is_contained_by(
@@ -2212,14 +2270,28 @@ fn assertion_excludes_null(assertion: &Assertion) -> bool {
 }
 
 fn generic_keyed_array_can_be_list(asserted_type: &TUnion, assertion_type: &TUnion) -> bool {
-    if !assertion_type.types.iter().any(|atomic| matches!(atomic, TAtomic::Array(TArray::List(_)))) {
+    let mut lists = assertion_type.types.iter().filter_map(|atomic| match atomic {
+        TAtomic::Array(TArray::List(list)) => Some(list),
+        _ => None,
+    });
+
+    let Some(first_list) = lists.next() else {
         return false;
-    }
+    };
+
+    let empty_list_fits = !first_list.non_empty || lists.any(|list| !list.non_empty);
 
     asserted_type.types.iter().any(|atomic| {
         let TAtomic::Array(TArray::Keyed(keyed)) = atomic else {
             return false;
         };
+
+        if empty_list_fits
+            && !keyed.non_empty
+            && keyed.known_items.as_ref().is_none_or(|items| items.values().all(|(optional, _)| *optional))
+        {
+            return true;
+        }
 
         let Some((key_type, _)) = keyed.parameters.as_ref() else {
             return false;

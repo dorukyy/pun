@@ -583,6 +583,9 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Try<'arena> {
             if catch_doesnt_leave_parent_scope {
                 continuing_scopes.push(catch_block_context.variable_scope());
                 block_context.variables_possibly_in_scope.extend(catch_block_context.variables_possibly_in_scope);
+                block_context
+                    .possibly_assigned_variable_ids
+                    .extend(catch_block_context.possibly_assigned_variable_ids.iter().copied());
             } else if self.finally_clause.is_some() {
                 block_context.variables_possibly_in_scope.extend(catch_block_context.variables_possibly_in_scope);
             }

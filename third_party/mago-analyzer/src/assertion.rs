@@ -39,7 +39,10 @@ use mago_codex::ttype::union::TUnion;
 use mago_span::HasSpan;
 use mago_span::Span;
 use mago_syntax::cst::Access;
+use mago_syntax::cst::ArrayElement;
 use mago_syntax::cst::Assignment;
+use mago_syntax::cst::AssignmentOperator;
+use mago_syntax::cst::Binary;
 use mago_syntax::cst::BinaryOperator;
 use mago_syntax::cst::Call;
 use mago_syntax::cst::ClassConstantAccess;
@@ -96,6 +99,9 @@ where
     }
 
     match expression {
+        Expression::Assignment(Assignment { lhs, operator: AssignmentOperator::Assign(_), rhs }) => {
+            if_types.extend(get_destructuring_assertions(lhs, rhs, artifacts, assertion_context));
+        }
         Expression::UnaryPrefix(UnaryPrefix { operator: UnaryPrefixOperator::Not(_), operand }) => {
             let assertions = scrape_assertions(operand, artifacts, assertion_context);
             // Negating facts about multiple variables requires an OR across variable IDs.
@@ -171,7 +177,7 @@ where
                 && let Some(first_argument) = argument_list.arguments.first()
                 && let Some(first_argument_expression_id) = assertion_context.get_expression_id(first_argument.value())
             {
-                if is_count_or_size_of_call(expression, assertion_context) {
+                if is_count_or_size_of_call(expression, artifacts, assertion_context) {
                     if_types.insert(first_argument_expression_id, vec![vec![Assertion::NonEmptyCountable(true)]]);
                 } else if is_function_call_to(expression, assertion_context, b"function_exists") {
                     if_types.insert(
@@ -339,6 +345,85 @@ where
         Some(lhs_id) if crate::context::scope::var_has_root(rhs_id, lhs_id) => None,
         _ => Some(rhs_id),
     }
+}
+
+/// A destructuring that is truthy had an array for its source: a variable whose item every array
+/// of the source has, and never as null, is not null.
+fn get_destructuring_assertions<A>(
+    target: &Expression,
+    source: &Expression,
+    artifacts: &AnalysisArtifacts,
+    assertion_context: AssertionContext<'_, '_, A>,
+) -> WordMap<AssertionSet>
+where
+    A: Arena,
+{
+    let mut if_types = WordMap::default();
+    let elements = match unwrap_expression(target) {
+        Expression::Array(array) => &array.elements,
+        Expression::List(list) => &list.elements,
+        Expression::LegacyArray(array) => &array.elements,
+        _ => return if_types,
+    };
+
+    let Some(source_type) = artifacts.get_expression_type(source) else {
+        return if_types;
+    };
+
+    let mut arrays = vec![];
+    let mut may_be_null = false;
+    for atomic in source_type.types.as_ref() {
+        match atomic {
+            TAtomic::Null => may_be_null = true,
+            TAtomic::Scalar(scalar) if scalar.is_false() => may_be_null = true,
+            TAtomic::Array(array) => arrays.push(array),
+            _ => return if_types,
+        }
+    }
+
+    if !may_be_null || arrays.is_empty() {
+        return if_types;
+    }
+
+    for (offset, element) in elements.iter().enumerate() {
+        let (key, value) = match element {
+            ArrayElement::Value(element) => (ArrayKey::Integer(offset as i64), element.value),
+            ArrayElement::KeyValue(element) => {
+                let Some(key_type) = artifacts.get_expression_type(element.key) else {
+                    continue;
+                };
+
+                match (key_type.get_single_literal_int_value(), key_type.get_single_literal_string_value()) {
+                    (Some(key), _) => (ArrayKey::Integer(key), element.value),
+                    (_, Some(key)) => (ArrayKey::String(word(key)), element.value),
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+
+        let Some(variable_id) = assertion_context.get_expression_id(value) else {
+            continue;
+        };
+
+        let always_set = arrays.iter().all(|array| {
+            let item = match (array, key) {
+                (TArray::List(list), ArrayKey::Integer(index)) => {
+                    usize::try_from(index).ok().and_then(|index| list.known_elements.as_ref()?.get(&index))
+                }
+                (TArray::Keyed(keyed), key) => keyed.known_items.as_ref().and_then(|items| items.get(&key)),
+                _ => None,
+            };
+
+            item.is_some_and(|(optional, item_type)| !optional && !item_type.has_null() && !item_type.has_mixed())
+        });
+
+        if always_set {
+            if_types.insert(variable_id, vec![vec![Assertion::IsNotType(TAtomic::Null)]]);
+        }
+    }
+
+    if_types
 }
 
 fn process_custom_assertions(expression_span: Span, artifacts: &AnalysisArtifacts) -> WordMap<AssertionSet> {
@@ -638,6 +723,46 @@ where
     }
 
     if_types
+}
+
+/// The id under which the body of `if (in_array($needle, $haystack[, $strict]))` remembers the call held, rooted
+/// at the haystack so any change to it forgets the fact. `array_search()` with the same arguments then cannot
+/// return `false`.
+pub(crate) fn get_in_array_fact_id<A>(
+    assertion_context: AssertionContext<'_, '_, A>,
+    artifacts: &AnalysisArtifacts,
+    call: &FunctionCall,
+    strict: Option<bool>,
+) -> Option<Word>
+where
+    A: Arena,
+{
+    let arguments = &call.argument_list.arguments;
+    if arguments.iter().any(mago_syntax::cst::Argument::is_unpacked) {
+        return None;
+    }
+
+    let needle = arguments.first()?.value();
+    let haystack_id = assertion_context.get_expression_id(arguments.get(1)?.value())?;
+    let needle_id = get_index_id(
+        needle,
+        assertion_context.this_class_name,
+        assertion_context.resolved_names,
+        Some(assertion_context.codebase),
+    )?;
+    let strict = strict.unwrap_or_else(|| {
+        arguments
+            .get(2)
+            .and_then(|argument| artifacts.get_expression_type(argument.value()))
+            .is_some_and(TUnion::is_true)
+    });
+
+    Some(concat_word!(
+        haystack_id.as_bytes(),
+        b"::in_array(",
+        needle_id.as_bytes(),
+        if strict { b", strict)" as &[u8] } else { b")" }
+    ))
 }
 
 fn get_in_array_assertions(haystack: &TUnion, codebase: &CodebaseMetadata) -> Option<Vec<Assertion>> {
@@ -1532,7 +1657,14 @@ where
         if is_identity {
             if_types.insert(var_name, vec![vec![Assertion::EmptyCountable]]);
         } else {
-            if_types.insert(var_name, vec![vec![Assertion::Falsy]]);
+            if_types.insert(
+                var_name,
+                vec![vec![
+                    Assertion::IsType(TAtomic::Array(TArray::Keyed(TKeyedArray::new()))),
+                    Assertion::IsType(TAtomic::Null),
+                    Assertion::IsType(TAtomic::Scalar(TScalar::r#false())),
+                ]],
+            );
         }
     }
 
@@ -1561,7 +1693,14 @@ where
         if operator.is_identity() {
             if_types.insert(var_name, vec![vec![Assertion::NonEmptyCountable(true)]]);
         } else {
-            if_types.insert(var_name, vec![vec![Assertion::Truthy]]);
+            if_types.insert(
+                var_name,
+                vec![
+                    vec![Assertion::NonEmptyCountable(true)],
+                    vec![Assertion::IsNotType(TAtomic::Null)],
+                    vec![Assertion::IsNotType(TAtomic::Scalar(TScalar::r#false()))],
+                ],
+            );
         }
     }
 
@@ -2317,7 +2456,10 @@ where
                     if_types.insert(
                         counter_variable_id,
                         vec![vec![Assertion::IsType(TAtomic::Object(TObject::Named(TNamedObject::new(
-                            *parent_id_ref,
+                            context
+                                .codebase
+                                .get_class_like(parent_id_ref.as_bytes())
+                                .map_or(*parent_id_ref, |class| class.original_name),
                         ))))]],
                     );
                 }
@@ -2388,9 +2530,9 @@ fn resolve_count_comparison<A>(
 where
     A: Arena,
 {
-    if is_count_or_size_of_call(left, assertion_context) {
+    if is_count_or_size_of_call(left, artifacts, assertion_context) {
         (None, get_expression_integer_value(artifacts, right).and_then(|integer| integer.get_literal_value()))
-    } else if is_count_or_size_of_call(right, assertion_context) {
+    } else if is_count_or_size_of_call(right, artifacts, assertion_context) {
         (get_expression_integer_value(artifacts, left).and_then(|integer| integer.get_literal_value()), None)
     } else {
         (None, None)
@@ -2427,7 +2569,7 @@ fn get_expression_integer_value(artifacts: &AnalysisArtifacts, expression: &Expr
     }
 }
 
-fn get_isset_expression_id<A>(
+pub(crate) fn get_isset_expression_id<A>(
     expression: &Expression,
     artifacts: &AnalysisArtifacts,
     assertion_context: AssertionContext<'_, '_, A>,
@@ -2474,14 +2616,30 @@ fn get_expression_array_key(artifacts: &AnalysisArtifacts, expression: &Expressi
     artifacts.get_expression_type(expression).and_then(mago_codex::ttype::union::TUnion::get_single_array_key)
 }
 
-fn is_count_or_size_of_call<A>(expression: &Expression, assertion_context: AssertionContext<'_, '_, A>) -> bool
+fn is_count_or_size_of_call<A>(
+    expression: &Expression,
+    artifacts: &AnalysisArtifacts,
+    assertion_context: AssertionContext<'_, '_, A>,
+) -> bool
 where
     A: Arena,
 {
     const COUNT_FUNCTIONS: &[&[u8]] = &[b"count", b"sizeof"];
 
-    if let Expression::Call(Call::Function(FunctionCall { argument_list, .. })) = expression
-        && argument_list.arguments.len() == 2
+    let Expression::Call(Call::Function(FunctionCall { argument_list, .. })) = expression else {
+        return false;
+    };
+
+    if argument_list
+        .arguments
+        .first()
+        .and_then(|argument| artifacts.get_expression_type(argument.value()))
+        .is_some_and(|argument_type| argument_type.has_object_type() && !argument_type.has_array())
+    {
+        return false;
+    }
+
+    if argument_list.arguments.len() == 2
         && let Some(mode) = argument_list.arguments.get(1)
         && !mode.is_unpacked()
         && is_count_normal(mode.value())
@@ -2886,27 +3044,47 @@ where
     if if_types.is_empty() { vec![] } else { vec![if_types] }
 }
 
-/// The `$a` of `count($a ?? [])`. A count other than 0 rules the `[]` out, so the count is `$a`'s and `$a` is not null
-/// (CoalesceHandler's `createTypesCallback()`).
-fn get_coalesced_count_argument_id<A>(assertion_context: AssertionContext<'_, '_, A>, expression: &Expression) -> Option<Word>
+#[inline]
+fn get_coalesced_count_argument_id<A>(
+    assertion_context: AssertionContext<'_, '_, A>,
+    expression: &Expression,
+) -> Option<Word>
 where
     A: Arena,
 {
-    let Expression::Call(Call::Function(FunctionCall { argument_list, .. })) = expression else { return None };
-    let [argument] = argument_list.arguments.as_slice() else { return None };
-    let Expression::Binary(mago_syntax::cst::Binary { lhs, operator: BinaryOperator::NullCoalesce(_), rhs }) = unwrap_expression(argument.value())
+    let Expression::Call(Call::Function(FunctionCall { argument_list, .. })) = expression else {
+        return None;
+    };
+
+    let argument = argument_list.arguments.first()?;
+    if argument.is_unpacked() {
+        return None;
+    }
+
+    let Expression::Binary(Binary { lhs, operator: BinaryOperator::NullCoalesce(_), rhs }) =
+        unwrap_expression(argument.value())
     else {
         return None;
     };
-    let empty = match unwrap_expression(rhs) {
+
+    let is_empty_array = match unwrap_expression(rhs) {
         Expression::Array(array) => array.elements.is_empty(),
         Expression::LegacyArray(array) => array.elements.is_empty(),
         _ => false,
     };
-    empty.then(|| assertion_context.get_expression_id(lhs)).flatten()
+
+    if !is_empty_array {
+        return None;
+    }
+
+    get_expression_id(
+        lhs,
+        assertion_context.this_class_name,
+        assertion_context.resolved_names,
+        Some(assertion_context.codebase),
+    )
 }
 
-#[inline]
 fn get_first_argument_expression_id<A>(
     assertion_context: AssertionContext<'_, '_, A>,
     expression: &Expression,

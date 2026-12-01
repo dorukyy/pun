@@ -505,6 +505,16 @@ where
     let first_name = first.get_name();
     let second_name = second.get_name();
 
+    let only_enums_implement = |name: Word| {
+        name.as_bytes().eq_ignore_ascii_case(b"UnitEnum") || name.as_bytes().eq_ignore_ascii_case(b"BackedEnum")
+    };
+
+    if (only_enums_implement(first_name) && context.codebase.class_exists(second_name.as_bytes()))
+        || (only_enums_implement(second_name) && context.codebase.class_exists(first_name.as_bytes()))
+    {
+        return false;
+    }
+
     (context.codebase.interface_exists(first_name.as_bytes())
         && context.codebase.is_inheritable(second_name.as_bytes()))
         || (context.codebase.interface_exists(second_name.as_bytes())
@@ -834,6 +844,35 @@ where
                 TAtomic::Array(TArray::List(shape_list)) => intersect_list_arrays(context, &shape_list, list),
                 empty_array => Some(empty_array),
             };
+        }
+        (TAtomic::Array(TArray::Keyed(keyed)), TAtomic::Array(TArray::List(list)))
+        | (TAtomic::Array(TArray::List(list)), TAtomic::Array(TArray::Keyed(keyed)))
+            if !keyed.non_empty
+                && !list.non_empty
+                && keyed.known_items.is_none()
+                && keyed.parameters.as_ref().is_some_and(|(key, _)| !key.has_int() && !key.has_mixed()) =>
+        {
+            return Some(TAtomic::Array(TArray::Keyed(TKeyedArray::new())));
+        }
+        (TAtomic::Array(TArray::Keyed(keyed)), TAtomic::Array(TArray::List(list)))
+        | (TAtomic::Array(TArray::List(list)), TAtomic::Array(TArray::Keyed(keyed)))
+            if keyed.known_items.is_none()
+                && list.known_elements.is_none()
+                && keyed
+                    .parameters
+                    .as_ref()
+                    .is_some_and(|(key, _)| key.has_int() || key.has_array_key() || key.has_mixed()) =>
+        {
+            let (_, value) = keyed.parameters.as_ref()?;
+            let element_type = intersect_union_with_union(context, value, &list.element_type)?;
+
+            return Some(TAtomic::Array(TArray::List(TList {
+                element_type: Arc::new(element_type),
+                known_elements: None,
+                known_count: list.known_count,
+                non_empty: keyed.non_empty || list.non_empty,
+                callable: list.callable.clone(),
+            })));
         }
         (TAtomic::GenericParameter(TGenericParameter { constraint, .. }), TAtomic::Object(TObject::Named(_))) => {
             let new_as = intersect_union_with_atomic(context, constraint, second_type);
@@ -1767,6 +1806,36 @@ where
             }
             TAtomic::Null if is_loose_equality && assertion_str_val.is_empty() => {
                 acceptable_types.push(existing_var_atomic_type.clone());
+            }
+            TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::Literal { value })) => {
+                if value.as_bytes() == assertion_str_val {
+                    acceptable_types.push(existing_var_atomic_type.clone());
+                } else {
+                    did_remove_type = true;
+                }
+            }
+            TAtomic::Scalar(TScalar::ClassLikeString(_)) => {
+                if !context.codebase.class_like_exists(assertion_str_val) {
+                    acceptable_types.push(literal_asserted_type.clone());
+                    continue;
+                }
+
+                let narrowed = handle_literal_equality_with_class_string(
+                    context,
+                    assertion,
+                    word(assertion_str_val),
+                    &TUnion::from_atomic(existing_var_atomic_type.clone()),
+                    None,
+                    old_var_type_atom,
+                    None,
+                    negated,
+                );
+
+                if narrowed.is_never() {
+                    did_remove_type = true;
+                } else {
+                    acceptable_types.extend(narrowed.types.iter().cloned());
+                }
             }
             TAtomic::GenericParameter(generic_parameter) => {
                 did_remove_type = true;

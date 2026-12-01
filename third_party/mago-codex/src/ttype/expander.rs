@@ -744,8 +744,7 @@ fn resolve_array_key(key: ArrayKey, codebase: &CodebaseMetadata, options: &TypeE
 
     // Try class constants first
     if let Some(constant) = class_like.constants.get(&constant_name)
-        && let Some(inferred) = &constant.inferred_type
-        && inferred.is_single()
+        && let Some(inferred) = constant.inferred_type.as_ref().filter(|inferred| inferred.is_single())
     {
         match inferred.get_single() {
             TAtomic::Scalar(TScalar::Integer(TInteger::Literal(i))) => {
@@ -927,6 +926,16 @@ fn expand_global_reference(
 fn expand_object(object: &mut TObject, codebase: &CodebaseMetadata, options: &TypeExpansionOptions) {
     resolve_special_class_names(object, codebase, options);
     resolve_special_intersection_members(object, codebase, options);
+
+    if let TObject::Named(named) = object
+        && let Some(intersection_types) = named.intersection_types.as_deref_mut()
+    {
+        for intersection_type in intersection_types {
+            if let TAtomic::Object(intersection_object) = intersection_type {
+                resolve_special_class_names(intersection_object, codebase, options);
+            }
+        }
+    }
 
     let TObject::Named(named) = object else {
         return;
@@ -1431,8 +1440,6 @@ fn should_use_static_type_params(named: &TNamedObject, static_obj: &TNamedObject
         return true;
     };
 
-    // Pun: the current arguments were filled in for the class `static` is declared in (`Relation`'s three), which may
-    // name more templates than the receiver's class (`HasMany`'s two)
     let Some(class_metadata) =
         codebase.get_class_like_by_name(named.name).or_else(|| codebase.get_class_like_by_name(static_obj.name))
     else {
@@ -1441,8 +1448,6 @@ fn should_use_static_type_params(named: &TNamedObject, static_obj: &TNamedObject
 
     let templates = &class_metadata.template_types;
 
-    // GenericStaticType keeps the arguments a `static<...>` names; only arguments filled in for omitted ones give way
-    // to the receiver's. An argument that only equals the bound (a method template resolved to it) is still named.
     current_params.len() == templates.len() && current_params.iter().all(TUnion::from_template_fallback)
 }
 

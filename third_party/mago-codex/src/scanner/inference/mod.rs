@@ -1,4 +1,5 @@
 use mago_allocator::Arena;
+use mago_php_version::PHPVersion;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -27,6 +28,7 @@ use mago_syntax::cst::MagicConstant;
 use mago_syntax::cst::StringPart;
 use mago_syntax::cst::UnaryPrefix;
 use mago_syntax::cst::UnaryPrefixOperator;
+use mago_syntax_core::utils::parse_literal_integer_as_float;
 use mago_word::Word;
 use mago_word::WordMap;
 use mago_word::ascii_lowercase_constant_name_word;
@@ -69,6 +71,7 @@ use crate::ttype::get_float;
 use crate::ttype::get_int;
 use crate::ttype::get_int_or_float;
 use crate::ttype::get_int_range;
+use crate::ttype::get_literal_float;
 use crate::ttype::get_literal_int;
 use crate::ttype::get_literal_string;
 use crate::ttype::get_mixed;
@@ -138,7 +141,7 @@ pub(crate) fn is_null_literal(expression: &Expression<'_>) -> bool {
 /// These constants have values that vary across platforms (e.g. 32-bit vs 64-bit),
 /// so their types should be ranges or unions rather than host-specific literals.
 #[inline]
-pub fn get_platform_constant_type(name: &[u8]) -> Option<TUnion> {
+pub fn get_platform_constant_type(name: &[u8], php_version: PHPVersion) -> Option<TUnion> {
     static DIR_SEPARATOR_SLICE: LazyLock<[TAtomic; 2]> = LazyLock::new(|| {
         [
             TAtomic::Scalar(TScalar::String(TString {
@@ -233,6 +236,7 @@ pub fn get_platform_constant_type(name: &[u8]) -> Option<TUnion> {
         b"PHP_VERSION_ID" => Some(get_positive_int()),
         b"PHP_RELEASE_VERSION" | b"PHP_MINOR_VERSION" => Some(get_non_negative_int()),
         b"PHP_MAJOR_VERSION" => Some(TUnion::from_single(Cow::Borrowed(PHP_MAJOR_VERSION_ATOMIC))),
+        b"PHP_ZTS" | b"PHP_DEBUG" if php_version >= PHPVersion::PHP84 => Some(get_bool()),
         b"PHP_ZTS" => Some(TUnion::from_single(Cow::Borrowed(PHP_ZTS_ATOMIC))),
         b"PHP_DEBUG" => Some(TUnion::from_single(Cow::Borrowed(PHP_DEBUG_ATOMIC))),
         b"PHP_INT_SIZE" => Some(TUnion::from_single(Cow::Borrowed(PHP_INT_SIZE_ATOMIC))),
@@ -260,6 +264,7 @@ where
         resolved_names: context.resolved_names,
         expression_types: None,
         codebase: None,
+        php_version: context.php_version,
     };
     infer_with_constant_sources(&context, scope, expression, enclosing_class, None, None)
 }
@@ -280,6 +285,7 @@ where
         resolved_names: context.resolved_names,
         expression_types: None,
         codebase: None,
+        php_version: context.php_version,
     };
     infer_with_constant_sources(&context, scope, expression, enclosing_class, constants, None)
 }
@@ -300,6 +306,7 @@ where
         resolved_names: context.resolved_names,
         expression_types: None,
         codebase: None,
+        php_version: context.php_version,
     };
     infer_with_constant_sources(&context, scope, expression, enclosing_class, None, Some(class_constants))
 }
@@ -314,9 +321,15 @@ pub fn infer_initializer(
     expression: &Expression<'_>,
     constants: &WordMap<ConstantMetadata>,
     expression_types: &HashMap<Span, TUnion>,
+    php_version: PHPVersion,
 ) -> Option<TUnion> {
-    let context =
-        InferenceContext { file, resolved_names: names, expression_types: Some(expression_types), codebase: None };
+    let context = InferenceContext {
+        file,
+        resolved_names: names,
+        expression_types: Some(expression_types),
+        codebase: None,
+        php_version,
+    };
     infer_with_constant_sources(&context, scope, expression, None, Some(constants), None)
 }
 
@@ -329,12 +342,14 @@ pub fn infer_initializer_with_codebase(
     codebase: &CodebaseMetadata,
     enclosing_class: Option<Word>,
     expression_types: &HashMap<Span, TUnion>,
+    php_version: PHPVersion,
 ) -> Option<TUnion> {
     let context = InferenceContext {
         file,
         resolved_names: names,
         expression_types: Some(expression_types),
         codebase: Some(codebase),
+        php_version,
     };
     infer_with_constant_sources(&context, scope, expression, enclosing_class, Some(&codebase.constants), None)
 }
@@ -344,6 +359,7 @@ struct InferenceContext<'ctx, 'arena> {
     resolved_names: &'ctx ResolvedNames<'arena>,
     expression_types: Option<&'ctx HashMap<Span, TUnion>>,
     codebase: Option<&'ctx CodebaseMetadata>,
+    php_version: PHPVersion,
 }
 
 #[inline]
@@ -415,7 +431,12 @@ fn infer_with_constant_sources<'arena>(
                 })
             }
             Literal::Integer(literal_integer) => Some(match literal_integer.value {
-                Some(value) => get_literal_int(value as i64),
+                Some(value) => match i64::try_from(value) {
+                    Ok(value) => get_literal_int(value),
+                    Err(_) => {
+                        get_literal_float(parse_literal_integer_as_float(literal_integer.raw).unwrap_or(value as f64))
+                    }
+                },
                 None => get_int_or_float(),
             }),
             Literal::Float(_) => Some(get_float()),
@@ -637,32 +658,46 @@ fn infer_with_constant_sources<'arena>(
             let lhs = infer_with_constant_sources(context, scope, lhs, enclosing_class, constants, class_constants);
             let rhs = infer_with_constant_sources(context, scope, rhs, enclosing_class, constants, class_constants);
 
-            match (
-                lhs.and_then(|v| v.get_single_literal_int_value()),
-                rhs.and_then(|v| v.get_single_literal_int_value()),
-            ) {
-                (Some(lhs_val), Some(rhs_val)) => {
-                    let result = match operator {
-                        BinaryOperator::Addition(_) => lhs_val.checked_add(rhs_val),
-                        BinaryOperator::Subtraction(_) => lhs_val.checked_sub(rhs_val),
-                        BinaryOperator::Multiplication(_) => lhs_val.checked_mul(rhs_val),
-                        #[allow(clippy::modulo_arithmetic)]
-                        BinaryOperator::Modulo(_) if rhs_val != 0 => Some(lhs_val % rhs_val),
-                        BinaryOperator::Exponentiation(_) if rhs_val >= 0 => lhs_val.checked_pow(rhs_val as u32),
-                        BinaryOperator::Division(_) if rhs_val != 0 && lhs_val % rhs_val == 0 => {
-                            Some(lhs_val / rhs_val)
-                        }
-                        _ => None,
-                    };
-
-                    match result {
-                        Some(v) => Some(get_literal_int(v)),
-                        None => Some(get_int_or_float()),
+            let literals = (
+                lhs.as_ref().and_then(TUnion::get_single_literal_int_value),
+                rhs.as_ref().and_then(TUnion::get_single_literal_int_value),
+            );
+            let literal_result = match literals {
+                (Some(lhs_val), Some(rhs_val)) => match operator {
+                    BinaryOperator::Addition(_) => lhs_val.checked_add(rhs_val),
+                    BinaryOperator::Subtraction(_) => lhs_val.checked_sub(rhs_val),
+                    BinaryOperator::Multiplication(_) => lhs_val.checked_mul(rhs_val),
+                    BinaryOperator::Modulo(_) if rhs_val != 0 => Some(lhs_val.wrapping_rem(rhs_val)),
+                    BinaryOperator::Exponentiation(_) if rhs_val >= 0 => {
+                        u32::try_from(rhs_val).ok().and_then(|exponent| lhs_val.checked_pow(exponent))
                     }
+                    BinaryOperator::Division(_) if lhs_val.checked_rem(rhs_val) == Some(0) => {
+                        lhs_val.checked_div(rhs_val)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+
+            let both_int = lhs.as_ref().is_some_and(TUnion::is_int)
+                && rhs.as_ref().is_some_and(TUnion::is_int)
+                && !matches!(literals, (Some(_), Some(_)));
+
+            Some(match literal_result {
+                Some(value) => get_literal_int(value),
+                None if matches!(operator, BinaryOperator::Modulo(_)) => get_int(),
+                None if both_int
+                    && matches!(
+                        operator,
+                        BinaryOperator::Addition(_)
+                            | BinaryOperator::Subtraction(_)
+                            | BinaryOperator::Multiplication(_)
+                    ) =>
+                {
+                    get_int()
                 }
-                // Can't compute - return int|float
-                _ => Some(get_int_or_float()),
-            }
+                None => get_int_or_float(),
+            })
         }
         Expression::ArrayAccess(array_access) => {
             let array_type = infer_with_constant_sources(
@@ -732,7 +767,9 @@ fn infer_with_constant_sources<'arena>(
             Construct::Print(_) => Some(get_literal_int(1)),
             _ => None,
         },
-        Expression::ConstantAccess(access) => infer_constant(context.resolved_names, &access.name, constants),
+        Expression::ConstantAccess(access) => {
+            infer_constant(context.resolved_names, &access.name, constants, context.php_version)
+        }
         Expression::Access(Access::ClassConstant(ClassConstantAccess {
             class,
             constant: ClassLikeConstantSelector::Identifier(identifier),
@@ -1027,6 +1064,7 @@ fn infer_constant<'ctx, 'arena>(
     names: &'ctx ResolvedNames<'arena>,
     constant: &'ctx Identifier<'arena>,
     constants_map: Option<&WordMap<ConstantMetadata>>,
+    php_version: PHPVersion,
 ) -> Option<TUnion> {
     let (short_name, fqn) = if names.is_imported(constant) {
         (names.get(constant), names.get(constant))
@@ -1052,17 +1090,23 @@ fn infer_constant<'ctx, 'arena>(
         return Some(t);
     }
 
-    if let Some(t) = get_platform_constant_type(short_name) {
+    if fqn.trim_prefix(b"\\") == short_name
+        && let Some(t) = get_platform_constant_type(short_name, php_version)
+    {
         return Some(t);
     }
 
     if let Some(constants) = constants_map {
-        let normalized_name = ascii_lowercase_constant_name_word(fqn);
+        // An unqualified name in a namespace falls back to the global constant, as in PHP.
+        let global_fallback =
+            (constant.is_local() && !names.is_imported(constant) && fqn != constant.value()).then(|| constant.value());
 
-        if let Some(constant_metadata) = constants.get(&normalized_name)
-            && let Some(inferred_type) = &constant_metadata.inferred_type
-        {
-            return Some(inferred_type.clone());
+        for name in std::iter::once(fqn).chain(global_fallback) {
+            if let Some(constant_metadata) = constants.get(&ascii_lowercase_constant_name_word(name))
+                && let Some(inferred_type) = &constant_metadata.inferred_type
+            {
+                return Some(inferred_type.clone());
+            }
         }
     }
 

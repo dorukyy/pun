@@ -1203,6 +1203,8 @@ where
     // Check trait constant overrides AFTER constants have been analyzed
     // so we can compare their inferred values
     check_class_like_constants(context, class_like_metadata, members);
+    check_ambiguous_inherited_constants(context, class_like_metadata, extends_ast, implements_ast, members);
+    constant::check_self_referencing_constants(context, class_like_metadata, members);
 
     if has_complete_hierarchy {
         crate::readonly::finalize_class_writes(context, artifacts, class_like_metadata);
@@ -3579,7 +3581,24 @@ fn check_class_like_properties<'ctx, A>(
             let declaring_class_name = class_like_metadata.original_name;
             let parent_class_name = parent_metadata.original_name;
 
-            if parent_property.flags.is_final() {
+            let is_implicitly_final =
+                !parent_property.flags.is_final() && parent_property.write_visibility.is_private();
+
+            if parent_property.flags.is_final() || is_implicitly_final {
+                let (parent_message, note, modifier) = if is_implicitly_final {
+                    (
+                        format!("Property `{parent_class_name}::{property_name}` is declared with `private(set)`"),
+                        "A `private(set)` property is implicitly final and cannot be overridden in child classes.",
+                        "the `private(set)` modifier",
+                    )
+                } else {
+                    (
+                        format!("Property `{parent_class_name}::{property_name}` is declared as final"),
+                        "Final properties cannot be overridden in child classes.",
+                        "the final modifier",
+                    )
+                };
+
                 context.collector.report_with_code(
                     IssueCode::OverrideFinalProperty,
                     Issue::error(format!(
@@ -3589,13 +3608,10 @@ fn check_class_like_properties<'ctx, A>(
                         Annotation::primary(property_span)
                             .with_message("Attempting to override final property here"),
                     )
-                    .with_annotation(
-                        Annotation::secondary(parent_property_span)
-                            .with_message(format!("Property `{parent_class_name}::{property_name}` is declared as final")),
-                    )
-                    .with_note("Final properties cannot be overridden in child classes.")
+                    .with_annotation(Annotation::secondary(parent_property_span).with_message(parent_message))
+                    .with_note(note)
                     .with_help(format!(
-                        "Remove the property `{property_name}` from `{declaring_class_name}`, or remove the final modifier from the parent property.",
+                        "Remove the property `{property_name}` from `{declaring_class_name}`, or remove {modifier} from the parent property.",
                     )),
                 );
             }
@@ -3942,6 +3958,76 @@ fn check_class_like_properties<'ctx, A>(
     }
 }
 
+fn check_ambiguous_inherited_constants<'ctx, 'arena, A>(
+    context: &mut Context<'ctx, 'arena, A>,
+    class_like_metadata: &'ctx ClassLikeMetadata,
+    extends_ast: Option<&Extends<'arena>>,
+    implements_ast: Option<&Implements<'arena>>,
+    members: &[ClassLikeMember<'arena>],
+) where
+    A: Arena,
+{
+    let codebase = context.codebase;
+    let interface_names = if class_like_metadata.kind.is_interface() {
+        extends_ast.map(|e| &e.types)
+    } else {
+        implements_ast.map(|i| &i.types)
+    };
+    let parent = class_like_metadata.direct_parent_class.and_then(|name| codebase.get_class_like_by_name(name));
+    let interfaces = interface_names
+        .into_iter()
+        .flatten()
+        .filter_map(|name| codebase.get_class_like(context.resolved_names.get(name)))
+        .filter(|metadata| metadata.kind.is_interface());
+
+    let declared: Vec<Word> = members
+        .iter()
+        .filter_map(|member| if let ClassLikeMember::Constant(constant) = member { Some(constant) } else { None })
+        .flat_map(|constant| constant.items.iter().map(|item| word(item.name.value)))
+        .collect();
+
+    let mut inherited: HashMap<Word, (&ClassLikeMetadata, Span)> = HashMap::default();
+    let mut conflicts: Vec<(Word, &ClassLikeMetadata, Span, &ClassLikeMetadata, Span)> = Vec::new();
+    for source in parent.into_iter().chain(interfaces) {
+        for (name, constant) in &source.constants {
+            if constant.visibility == Visibility::Private
+                || declared.contains(name)
+                || class_like_metadata.trait_constant_ids.contains_key(name)
+                || class_like_metadata.enum_cases.contains_key(name)
+            {
+                continue;
+            }
+
+            let (first_source, first_span) = *inherited.entry(*name).or_insert((source, constant.span));
+            if first_span != constant.span && !conflicts.iter().any(|(conflict, ..)| conflict == name) {
+                conflicts.push((*name, first_source, first_span, source, constant.span));
+            }
+        }
+    }
+
+    let kind = class_like_metadata.kind.as_str();
+    let kind = format!("{}{}", kind[..1].to_ascii_uppercase(), &kind[1..]);
+    let class_name = class_like_metadata.original_name;
+    for (name, first_source, first_span, second_source, second_span) in conflicts {
+        let first = first_source.original_name;
+        let second = second_source.original_name;
+
+        context.collector.report_with_code(
+            IssueCode::AmbiguousConstantInheritance,
+            Issue::error(format!(
+                "{kind} `{class_name}` inherits two different constants named `{name}`, through `{first}` and `{second}`."
+            ))
+            .with_annotation(
+                Annotation::primary(class_like_metadata.name_span.unwrap_or(class_like_metadata.span))
+                    .with_message("PHP stops with a fatal error when it loads this class-like"),
+            )
+            .with_annotation(Annotation::secondary(first_span).with_message(format!("Inherited through `{first}`")))
+            .with_annotation(Annotation::secondary(second_span).with_message(format!("Inherited through `{second}`")))
+            .with_help(format!("Declare `{name}` in `{class_name}` to override both, or stop inheriting one of them.")),
+        );
+    }
+}
+
 fn check_class_like_constants<'ctx, 'arena, A>(
     context: &mut Context<'ctx, 'arena, A>,
     class_like_metadata: &'ctx ClassLikeMetadata,
@@ -4144,6 +4230,13 @@ fn check_class_like_constants<'ctx, 'arena, A>(
                 continue;
             };
 
+            let codebase = context.codebase;
+            let has_final_constant = |fqcn: &Word| {
+                codebase.get_class_like_by_name(*fqcn).is_some_and(|metadata| {
+                    metadata.constants.get(&constant_name).is_some_and(|constant| constant.flags.is_final())
+                })
+            };
+
             for interface_fqcn in &class_like_metadata.all_parent_interfaces {
                 let Some(interface_metadata) = context.codebase.get_class_like_by_name(*interface_fqcn) else {
                     continue;
@@ -4152,6 +4245,34 @@ fn check_class_like_constants<'ctx, 'arena, A>(
                 let Some(interface_constant) = interface_metadata.constants.get(&constant_name) else {
                     continue;
                 };
+
+                if interface_constant.flags.is_final()
+                    && !class_like_metadata.kind.is_trait()
+                    && !interface_metadata.all_parent_interfaces.iter().any(has_final_constant)
+                    && !class_like_metadata.all_parent_classes.iter().any(has_final_constant)
+                {
+                    let child_span = item.name.span();
+                    let interface_span = interface_constant.span;
+                    let class_name = class_like_metadata.original_name;
+                    let interface_name = interface_metadata.original_name;
+
+                    context.collector.report_with_code(
+                        IssueCode::OverrideFinalConstant,
+                        Issue::error(format!(
+                            "Constant `{class_name}::{constant_name}` cannot override final constant `{interface_name}::{constant_name}`."
+                        ))
+                        .with_annotation(
+                            Annotation::primary(child_span)
+                                .with_message("This constant attempts to override a final constant"),
+                        )
+                        .with_annotation(
+                            Annotation::secondary(interface_span)
+                                .with_message(format!("The constant is declared as final in interface `{interface_name}` here")),
+                        )
+                        .with_note("PHP 8.1+ allows interface constants to be marked as final to prevent overriding in implementing classes and extending interfaces.")
+                        .with_help(format!("Remove this constant declaration from `{class_name}` or remove the final modifier from the interface constant.")),
+                    );
+                }
 
                 if child_constant.visibility != Visibility::Public {
                     let child_span = item.name.span();

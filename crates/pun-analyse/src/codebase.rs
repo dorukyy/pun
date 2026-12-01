@@ -2060,6 +2060,7 @@ impl InitializerInference<'_> {
                     self.metadata,
                     self.class,
                     &types,
+                    self.version,
                 )
                 .unwrap_or_else(get_mixed),
             };
@@ -2082,6 +2083,7 @@ impl InitializerInference<'_> {
             self.metadata,
             self.class,
             &types,
+            self.version,
         )
         .unwrap_or_else(get_mixed)
     }

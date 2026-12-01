@@ -10,6 +10,8 @@ use mago_codex::ttype::atomic::array::key::ArrayKey;
 use mago_codex::ttype::atomic::array::list::TList;
 use mago_codex::ttype::combine_union_types;
 use mago_codex::ttype::combiner::CombinerOptions;
+use mago_codex::ttype::comparator::ComparisonResult;
+use mago_codex::ttype::comparator::union_comparator;
 use mago_codex::ttype::get_arraykey;
 use mago_codex::ttype::get_empty_keyed_array;
 use mago_codex::ttype::get_mixed;
@@ -19,6 +21,7 @@ use mago_reporting::Annotation;
 use mago_reporting::Issue;
 use mago_span::HasSpan;
 use mago_syntax::comments::docblock::PrecedingDocblocks;
+use mago_syntax::cst::Access;
 use mago_syntax::cst::Expression;
 use mago_syntax::cst::Foreach;
 use mago_syntax::cst::ForeachTarget;
@@ -144,6 +147,7 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
         }
 
         let source_value_type = value_type.clone();
+        let property_item_type = (is_by_reference && reaches_property(iterator)).then(|| source_value_type.clone());
         let assigned = assign_to_expression(
             context,
             &mut loop_block_context,
@@ -244,8 +248,9 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
             }
         }
 
+        let iterates_property = reaches_property(iterator);
         let reference_entry = if is_by_reference
-            && matches!(iterator, Expression::Variable(Variable::Direct(_)))
+            && (iterates_property || matches!(iterator, Expression::Variable(Variable::Direct(_))))
             && matches!(value_expression, Expression::Variable(Variable::Direct(_)))
         {
             iterator_variable_id.zip(value_expression_id)
@@ -255,6 +260,7 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
 
         let mut loop_scope = LoopScope::new(self.span(), block_context.locals.clone(), None);
         loop_scope.foreach_entry_scope = Some(entry.variable_scope());
+        loop_scope.header_assigned_variables.extend(value_expression_id.into_iter().chain(key_expression_id));
         if let Some((_, _, _, entry_id, entry_type)) = &foreach_entry {
             loop_scope.parent_context_variables.insert(*entry_id, Rc::clone(entry_type));
             loop_scope.tracks_assignment_targets = true;
@@ -372,10 +378,37 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
         // Refine after inheriting the loop context so a non-empty iterator's
         // widened type does not overwrite the fully transformed value type.
         if let Some((iterator_id, entry_type)) = refined_entry
-            && let Some(iterator_type) = block_context.locals.get(&iterator_id)
+            && let Some(iterator_type) =
+                block_context.locals.get(&iterator_id).or_else(|| artifacts.get_rc_expression_type(iterator))
             && let Some(refined) = refine_foreach_array_values(iterator_type, &entry_type)
         {
-            block_context.locals.insert(iterator_id, Rc::new(refined));
+            if let Some(property_item_type) = property_item_type {
+                let keeps_item_type = union_comparator::is_contained_by(
+                    context.codebase,
+                    &entry_type,
+                    &property_item_type,
+                    false,
+                    false,
+                    false,
+                    &mut ComparisonResult::default(),
+                );
+
+                if !keeps_item_type {
+                    assign_to_expression(
+                        context,
+                        block_context,
+                        artifacts,
+                        iterator,
+                        Some(iterator_id),
+                        None,
+                        Rc::new(refined),
+                        false,
+                        PropertyWriteKind::Mutation,
+                    )?;
+                }
+            } else {
+                block_context.locals.insert(iterator_id, Rc::new(refined));
+            }
         }
 
         if let Some(arrays) = unrolled_arrays {
@@ -532,6 +565,15 @@ fn unroll_array_mutations<'ctx, 'ast, 'arena, A: Arena>(
                 .collect(),
         ))
     })
+}
+
+fn reaches_property(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::Parenthesized(parenthesized) => reaches_property(parenthesized.expression),
+        Expression::Access(Access::Property(_) | Access::StaticProperty(_)) => true,
+        Expression::ArrayAccess(array_access) => reaches_property(array_access.array),
+        _ => false,
+    }
 }
 
 fn assignments_only_target_current_entry(

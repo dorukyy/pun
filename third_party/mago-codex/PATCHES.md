@@ -1,15 +1,50 @@
-# Mago codex 1.61.0: maintained patch
+# Mago codex 1.62.0: maintained patch
 
 ## Source
 
-The library source and normalized manifest come from the published `mago-codex` 1.61.0 package
-(checksum `3bce793f5d411294dc2bcbe83af29f3b76ea9ee926519296237606b18c8a176d`). Its
+The library source and normalized manifest come from the published `mago-codex` 1.62.0 package
+(checksum `fd657bbca85f96bb6fca857c754ab12c62f9e064246473afe7cc7520608204a4`). Its
 `.cargo_vcs_info.json` identifies upstream revision
-[`08934a6e`](https://github.com/carthage-software/mago/tree/08934a6e3925cc1c836041efc931505330911f6e/crates/codex).
+[`a3b664d6`](https://github.com/carthage-software/mago/tree/a3b664d613131d9df140c51977c1e3fc633d3baa/crates/codex).
 Both license files come from that revision. Registry bookkeeping, the package lockfile, external
 tests, and benchmarks are omitted, along with their manifest targets and development dependencies.
-Sibling Mago dependencies remain pinned to `=1.61.0`. The root manifest patches this crate and
+Sibling Mago dependencies remain pinned to `=1.62.0`. The root manifest patches this crate and
 excludes its directory from Pun's workspace members.
+
+
+## Superseded by upstream 1.62.0
+
+These patches, or the named parts of them, were removed in the 1.62.0 merge because upstream now ships the behaviour.
+
+- "Canonical class-constant unions and lexical dependencies", the `inferred_type: TUnion` storage.
+- "Self-out types", the `this_out_type` field. Pun's `@phpstan-self-out` reader, which skips static methods, stays,
+  and upstream's second reader in `scanner/function_like.rs` is removed.
+- "Inherit declared assertions, not parent body predicates": upstream drops inferred assertions the same way
+  (429a903).
+- "A trait before the class that uses it and that it requires": upstream's `inherits()` in `populator/sorter.rs`.
+- "Impossible native intersections": upstream's `get_never()` in `scanner/ttype.rs`.
+- "`static` of a class with fewer templates" and "Named `static<...>` arguments": upstream's
+  `should_use_static_type_params()` in `ttype/expander.rs`.
+
+## Mago 1.62.0 changes rejected for PHPStan parity
+
+- `scanner/inference/mod.rs`: picking a branch of a ternary or `??` initializer from its condition (59690b1).
+  "Initializer ternaries and null coalescing" keeps every branch, as PHPStan's `InitializerExprTypeResolver`.
+- `ttype/builder.rs`: decoding PHPDoc shape keys with PHP source-string rules (f6e0bac). Pun keeps
+  `unescape_phpdoc_string()`, PHPStan's `StringUnescaper`, and reads upstream's new `raw` key bytes for it.
+- `ttype/combiner.rs`: generalizing literal strings while keeping accessories, and letterless literals taking the
+  other side's casing (f063ec0, 5c4f187). Pun generalizes to plain `string`, as PHPStan's `generalize(lessSpecific)`.
+- `ttype/comparator/atomic_comparator.rs`: exempting `mixed` and template inputs from the truthy/falsy `mixed`
+  container check. Pun exempts only `never`, as PHPStan.
+- `ttype/mod.rs`: upstream's wider-type parts in `intersect_atomic_types()` ("Object intersection construction").
+
+## Mago 1.62.0 merge adaptations
+
+- `scanner/inference/mod.rs`: `infer_initializer()` and `infer_initializer_with_codebase()` take the PHP version for
+  upstream's version-aware platform constants (`PHP_ZTS` and `PHP_DEBUG` are `bool` from 8.4).
+- `ttype/template/inferred_type_replacer.rs`: upstream's object-shape arm is removed; Pun's, which also resolves
+  template keys, covers it.
+- `ttype/mod.rs` `get_callable_array()`: carries Pun's `TList` `callable` field.
 
 ## Superseded by upstream 1.58.0–1.61.0
 
@@ -257,17 +292,6 @@ The source remains PHPStan 2.3.1 at `cb3b7e99489b2e3789ee2eec10501cb7a72580ea`.
 array-domain results. `tests/mixed_subtraction.rs` checks these shared APIs, serde compatibility,
 public guard diagnostics, and passive native tracking. No dependency or lockfile changes are needed.
 
-## Inherit declared assertions, not parent body predicates
-
-`populator/docblock.rs` `resolve_method_inheritance()` (upstream 1.61's split of `apply_inheritance_work()`)
-excludes body-inferred conditional assertions from PHPDoc inheritance.
-Copying those assertions used to clear `assertions_inferred` on an overriding method, turning
-the parent's implementation detail into a declared child contract. A child without its own
-predicate could also receive inferred parent assertions while keeping a false origin flag.
-Declared parent assertions still override inferred child assertions and remain inheritable.
-The PHPStan 2.3.1 controls in `mixed-subtraction/inherited-assertions.php` cover both inferred
-parent cases. `call-assertions.php` covers the declared-parent control.
-
 ## Initializer ternaries and null coalescing
 
 `scanner/inference/mod.rs::infer_with_constant_sources()` follows PHPStan 2.3.1's
@@ -416,23 +440,6 @@ The source contracts are PHPStan 2.3.1's
 and `TypeCombinator::union()`. Public Analyzer and native-type API controls live in
 `crates/pun-analyse/tests/explicit_mixed_producers.rs`. Its fixtures contain independent full and native
 scope captures from PHPStan 2.3.1 and Rector's PHPStan 2.2.7.
-
-## Impossible native intersections
-
-`scanner/ttype.rs` returns `get_never()` when a native intersection has no intersectable alternatives.
-The scanner no longer passes an empty vector to `TUnion::from_vec()`, which panics in debug builds.
-Nonempty intersections retain their existing construction, including nested object intersections.
-Native declaration spans and metadata flags remain unchanged. PHPDoc construction is outside this patch.
-
-PHPStan 2.3.1's
-[`TypehintHelper`](https://github.com/phpstan/phpstan-src/blob/cb3b7e99489b2e3789ee2eec10501cb7a72580ea/src/Type/TypehintHelper.php#L46-L57)
-and [`ParserNodeTypeToPHPStanType`](https://github.com/phpstan/phpstan-src/blob/cb3b7e99489b2e3789ee2eec10501cb7a72580ea/src/Type/ParserNodeTypeToPHPStanType.php#L54-L67)
-produce never for native intersections containing a non-object operand. `TypeCombinator` removes never
-from unions with another member. The public scanner regression in
-`crates/pun-analyse/tests/native_intersections.rs` checks seven native signatures directly, without panic
-recovery or source rewriting. Pun no longer retries scanning with intersections masked to `mixed`.
-Its fixtures capture both native reflection and parser types from PHPStan 2.3.1,
-plus complete diagnostics that include a missing-function control after the impossible signatures.
 
 ## Never identity
 
@@ -1272,14 +1279,6 @@ files, the one merged later wins. Upstream compared the spans, whose first field
 absolute path, so the winner depended on where the project was checked out. Pun merges scanned files in sorted path
 order, so the last file in that order wins. Two declarations in one file still compare by span.
 
-## Named `static<...>` arguments
-
-`ttype/expander.rs` `should_use_static_type_params()`: the receiver's type arguments replace a `static<...>`'s only when
-every argument was filled in for an omitted one (`from_template_fallback()`). Upstream also replaced arguments equal to
-the class template's bound or default, so a method template that resolved to its bound (`flatMap()` with a callback
-returning `array`, `static<TFlatMapKey, TFlatMapValue>`) gave the receiver's `Collection<int, string>` where PHPStan's
-GenericStaticType keeps `Collection<(int|string), mixed>`.
-
 ## Larastan's `Collection|Model[]` union
 
 `ttype/builder.rs` `get_union_from_union_type()`: a PHPDoc union of exactly two members, the plain class
@@ -1376,14 +1375,6 @@ trait declares, and resolved to `mixed`. PHPStan resolves the trait's docblocks 
 the class neither declares nor imports is now looked up on the traits it uses (and theirs); a class's own docblocks
 never build such an alias, as its type context does not hold the trait's aliases (shipfastlabs/pun#49).
 `crates/pun-analyse/tests/trait_type_aliases.rs` covers it.
-## `static` of a class with fewer templates
-
-`ttype/expander.rs` `should_use_static_type_params()`: a `static` return carries the arguments filled in for the class
-that declares the method, and they were counted against the receiver class's templates. When the receiver's class
-names fewer (`HasMany<TRelated, TDeclaring>` extending `Relation<TRelated, TDeclaring, TResult>`), the receiver's own
-arguments were dropped, so `$customer->invoices()->clone()` was a bare `HasMany` and the related model's scopes were
-undefined. PHPStan's GenericStaticType keeps the receiver's. They are now counted against the declaring class's
-templates (shipfastlabs/pun#52). `crates/pun-analyse/tests/static_of_fewer_templates.rs` covers it.
 ## Trait method copies, parents first
 
 `populator/docblock.rs` `inherit_trait_method_docblocks()`: the classes whose trait method gets its own copy were
@@ -1469,19 +1460,6 @@ type arguments, as its parameters are template defaults. `@return \Generator|Ord
 same name, the declaration `function_likes` does not keep is kept by its span, so its body is analysed against its
 own signature, as PHPStan does, instead of being skipped (shipfastlabs/pun#194). Calls still resolve to the kept
 declaration. `crates/pun-analyse/tests/duplicate_functions.rs` covers it against PHPStan 2.3.5.
-
-## A trait before the class that uses it and that it requires
-
-`populator/sorter.rs` `visit()`: a `@phpstan-require-extends` or `@phpstan-require-implements` class that itself
-inherits the class-like being visited, through its parent class, used traits or parent interfaces (`inherits()`), is
-not visited from it. A trait `WidgetStates` marked `@phpstan-require-extends WidgetFactory` and used by
-`WidgetFactory` formed a cycle, and when the trait was visited first the factory was sorted before it and populated
-without the trait's methods. Which one came first followed the hash order of the classes to populate, so installing
-more packages could change it. The factory then did not list `shiny()`, so Larastan's factory extension lost the
-single-model state and typed `create()` after it as `Widget|Collection<int, Widget>`, not `Widget`
-(shipfastlabs/pun#94). The trait now always comes first.
-`crates/pun-analyse/tests/fixtures/larastan-types/Type/PunFactoryTraitStatesTest.json` covers it against PHPStan 2.3.7
-with Larastan 3.15.0.
 
 ## Object shape keys that name a template
 

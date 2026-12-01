@@ -426,6 +426,7 @@ where
 
         // Pun: no `$lhs ?? false` shortcut to the formula of `$lhs`. PHPStan's coalesce narrows only the truthy
         // branch, and only to isset (`hasOffsetValue('k', bool)`); the falsy branch keeps the type, the key included.
+        // Upstream 1.62's offset formula (348a3c3) still narrows the falsy branch to `!isset || falsy`.
 
         if matches!(binary.operator, BinaryOperator::And(_) | BinaryOperator::LowAnd(_)) {
             return handle_binary_and_operation(
@@ -1503,6 +1504,17 @@ where
     match negated_clauses {
         Some(mut negated_clauses) => {
             normalize_array_key_clauses(&mut negated_clauses);
+            if let Expression::Construct(Construct::Empty(empty)) = unwrap_expression(conditional) {
+                add_access_base_clauses(
+                    empty.value,
+                    &mut negated_clauses,
+                    conditional.span(),
+                    conditional.span(),
+                    assertion_context,
+                    artifacts,
+                );
+            }
+
             add_conditional_assertion_clauses(
                 conditional,
                 false,

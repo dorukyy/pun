@@ -94,8 +94,6 @@ fn visit(
     sorted.push(class_like);
 }
 
-/// Pun: whether `class_like` reaches `ancestor` through its parent class, used traits and parent interfaces, the
-/// dependencies its population needs populated first.
 fn inherits(
     class_like: Word,
     ancestor: Word,

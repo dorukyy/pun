@@ -863,6 +863,10 @@ fn determine_numeric_result(op: &BinaryOperator<'_>, left: &TAtomic, right: &TAt
 
     match (left, right) {
         (TAtomic::Scalar(TScalar::Integer(left_int)), TAtomic::Scalar(TScalar::Integer(right_int))) => {
+            if let Some(overflow) = integer_overflow_result(op, *left_int, *right_int) {
+                return vec![TAtomic::Scalar(TScalar::Integer(overflow))];
+            }
+
             let result = calculate_int_arithmetic(op, *left_int, *right_int);
 
             match result {
@@ -873,10 +877,9 @@ fn determine_numeric_result(op: &BinaryOperator<'_>, left: &TAtomic, right: &TAt
                     if matches!(op, BinaryOperator::Division(_)) {
                         if right_int.is_zero() {
                             vec![TAtomic::Never]
-                        } else if let (TInteger::Literal(left), TInteger::Literal(right)) = (*left_int, *right_int)
-                            && left.checked_div(right).is_none()
+                        } else if let (Some(left), Some(right)) =
+                            (left_int.get_literal_value(), right_int.get_literal_value())
                         {
-                            // PHP promotes signed-division overflow to float instead of truncating or panicking.
                             vec![TAtomic::Scalar(TScalar::literal_float(left as f64 / right as f64))]
                         } else {
                             vec![TAtomic::Scalar(TScalar::int()), TAtomic::Scalar(TScalar::float())]
@@ -1013,8 +1016,36 @@ fn string_bitwise_result(op: &BinaryOperator<'_>, left: &TAtomic, right: &TAtomi
     }
 }
 
+/// `int + int`, `int - int` and `int * int` on bounded operands: a bound that leaves the int range is open.
+fn integer_overflow_result(op: &BinaryOperator<'_>, left: TInteger, right: TInteger) -> Option<TInteger> {
+    let apply: fn(i128, i128) -> i128 = match op {
+        BinaryOperator::Addition(_) => |a, b| a + b,
+        BinaryOperator::Subtraction(_) => |a, b| a - b,
+        BinaryOperator::Multiplication(_) => |a, b| a * b,
+        _ => return None,
+    };
+
+    let (Some(left_min), Some(left_max)) = left.get_bounds() else { return None };
+    let (Some(right_min), Some(right_max)) = right.get_bounds() else { return None };
+
+    let corners = [
+        apply(i128::from(left_min), i128::from(right_min)),
+        apply(i128::from(left_min), i128::from(right_max)),
+        apply(i128::from(left_max), i128::from(right_min)),
+        apply(i128::from(left_max), i128::from(right_max)),
+    ];
+
+    let (minimum, maximum) = (corners.iter().min()?, corners.iter().max()?);
+    let (minimum, maximum) = (i64::try_from(*minimum).ok(), i64::try_from(*maximum).ok());
+    if minimum.is_some() && maximum.is_some() {
+        return None;
+    }
+
+    Some(TInteger::from_bounds(minimum, maximum))
+}
+
 /// `int ** int` is a float when the exponent is negative or the result overflows.
-fn integer_power_result(base: TInteger, exponent: TInteger) -> Vec<TAtomic> {
+pub(crate) fn integer_power_result(base: TInteger, exponent: TInteger) -> Vec<TAtomic> {
     if let (Some(base), Some(exponent)) = (base.get_literal_value(), exponent.get_literal_value()) {
         let value = (base as f64).powf(exponent as f64);
 
@@ -1048,11 +1079,10 @@ fn calculate_int_arithmetic(op: &BinaryOperator<'_>, left: TInteger, right: TInt
         BinaryOperator::LeftShift(_) => left << right,
         BinaryOperator::RightShift(_) => left >> right,
         BinaryOperator::Division(_) => match (left, right) {
-            (Literal(l_val), Literal(r_val)) => l_val
-                .checked_rem(r_val)
-                .filter(|remainder| *remainder == 0)
-                .and_then(|_| l_val.checked_div(r_val))
-                .map_or(Unspecified, Literal),
+            (Literal(l_val), Literal(r_val)) => match l_val.checked_rem(r_val) {
+                Some(0) => l_val.checked_div(r_val).map_or(Unspecified, Literal),
+                _ => Unspecified,
+            },
             _ => Unspecified,
         },
         BinaryOperator::Exponentiation(_) => match (left, right) {

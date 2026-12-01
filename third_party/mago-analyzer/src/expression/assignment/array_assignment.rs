@@ -166,6 +166,10 @@ where
             },
             initializes_marker,
         )?;
+
+        if !root_is_array_access_object {
+            property_assignment::record_initialization(block_context, property_access);
+        }
     } else if let Expression::Access(Access::StaticProperty(property_access)) = &root_array_expression
         && root_is_array
     {
@@ -206,6 +210,7 @@ where
         // conditional holders for this root and its descendants, not other locals.
         block_context.invalidate_variable_certainty(*root_var_id);
         block_context.locals.insert(*root_var_id, Rc::clone(&root_array_type));
+        block_context.forget_in_array_facts(*root_var_id);
         block_context.assigned_variable_ids.insert(*root_var_id, array_target.span().start_offset());
 
         if let Some(constraint) = block_context.by_reference_constraints.get(root_var_id)

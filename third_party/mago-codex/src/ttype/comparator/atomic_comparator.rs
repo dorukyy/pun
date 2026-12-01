@@ -219,8 +219,10 @@ pub fn is_contained_by(
     }
 
     // MixedType(subtracted: falsy)::isSuperTypeOf() (`non-empty-mixed`): only yes for an input that is always truthy
-    // (always falsy for the falsy one); `bool` is a maybe, not contained
+    // (always falsy for the falsy one); `bool` is a maybe, not contained. A mixed input stays checked here (an
+    // unsubtracted MixedType is a maybe), unlike upstream; never is a yes.
     if let TAtomic::Mixed(container) = container_type_part
+        && !input_type_part.is_never()
         && (container.is_truthy() && !input_type_part.is_truthy() || container.is_falsy() && !input_type_part.is_falsy())
     {
         return false;
@@ -1236,7 +1238,8 @@ fn is_surely_non_empty(array: &TArray) -> bool {
     match array {
         TArray::List(list) => list.non_empty,
         TArray::Keyed(keyed) => {
-            keyed.known_items.as_ref().is_some_and(|items| items.values().any(|(optional, _)| !optional))
+            keyed.non_empty
+                || keyed.known_items.as_ref().is_some_and(|items| items.values().any(|(optional, _)| !optional))
         }
     }
 }

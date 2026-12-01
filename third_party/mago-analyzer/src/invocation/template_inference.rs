@@ -884,7 +884,7 @@ fn infer_templates_from_input_and_container_types<A>(
                                     template_result,
                                     generic_parameter.parameter_name,
                                     &generic_parameter.defining_entity,
-                                ) || is_argument_template(
+                                ) || is_calling_scope_template(
                                     context,
                                     template_result,
                                     generic_parameter.parameter_name,
@@ -1125,7 +1125,7 @@ fn infer_templates_from_input_and_container_types<A>(
 
         let should_add_bound =
             !is_bound_by_receiver(template_result, *template_parameter_name, &container_generic.defining_entity)
-                && !is_argument_template(
+                && !is_calling_scope_template(
                     context,
                     template_result,
                     *template_parameter_name,
@@ -1560,7 +1560,7 @@ fn resolve_atomic_unbound_templates(atomic: &TAtomic) -> TAtomic {
 /// TemplateTypeArgumentStrategy: a template of the calling scope that a parameter type holds through the receiver
 /// (`callable($this)` on a `Builder<TRow>`) is an argument, which TemplateTypeHelper::resolveTemplateTypes() never
 /// resolves, so a call binds nothing to it. The callee's own templates are never arguments, even in a recursive call.
-fn is_argument_template<A>(
+fn is_calling_scope_template<A>(
     context: &Context<'_, '_, A>,
     template_result: &TemplateResult,
     name: Word,

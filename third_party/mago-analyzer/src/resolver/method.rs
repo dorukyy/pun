@@ -241,7 +241,9 @@ pub(crate) fn resolve_method_targets_after_receiver<'ctx, 'ast, 'arena, A: Arena
             .get(&access_span)
             .or_else(|| artifacts.get_expression_type(object))
     {
-        let is_nullable = original_type.can_be_null() || original_type.possibly_undefined();
+        let is_nullable = original_type.can_be_null()
+            || original_type.possibly_undefined()
+            || original_type.possibly_undefined_from_try();
         let is_all_null = original_type.is_null() || original_type.is_void();
 
         if !is_nullable && !is_all_null && !original_type.has_nullsafe_null() {
