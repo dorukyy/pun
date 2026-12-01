@@ -1,6 +1,7 @@
 mod aggregate_iterators;
 mod allowed_constants;
 mod anonymous_subtypes;
+mod argument_based_arrays;
 mod argument_contracts;
 mod argument_names;
 mod argument_reasons;
