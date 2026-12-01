@@ -1505,3 +1505,12 @@ of every GenericObjectType of that class, and TypeCombinator::union() keeps that
 object `is_atomic_intersection_contained_by()` checked first, so `$raw ?? collect()` (a `@property ?Collection`)
 was `Collection<(int|string), mixed>` and its `all()` `array` instead of PHPStan's `Collection` and `array<mixed>`.
 `pun-analyse/tests/fixtures/larastan-types/Type/PunCollectImplicitMixedTest.json` covers it.
+
+## A class's own binding of an ancestor's templates
+
+`populator/templates.rs` `extend_template_parameters()`: a template binding the class declares itself (`@use
+HasFactory<DogFactory>` on `Dog`, whose parent `Animal` uses `HasFactory<AnimalFactory>`) is kept when the parent's
+extended parameters are merged in. The parent class merges after the class's traits, so its binding replaced the
+class's own, and `Dog::factory()` was `AnimalFactory` where PHPStan reads the class's `@use` (shipfastlabs/pun#272).
+`crates/pun-analyse/tests/fixtures/larastan-types/Type/PunInheritedFactoriesTest.json` covers it against PHPStan 2.3.7
+with Larastan 3.15.0.

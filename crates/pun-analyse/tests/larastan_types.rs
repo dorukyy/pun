@@ -60,6 +60,9 @@
 //! Type/PunAbstractNewFactoriesTest.json (`Model::factory()` of a model whose `newFactory()` returns the abstract
 //! `Factory<Model>`, so the factory comes from the bound `@use HasFactory<PostFactory>`) has its assertions from PHPStan
 //! 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app.
+//! Type/PunInheritedFactoriesTest.json (`Model::factory()` of a model that inherits HasFactory, which takes the factory of
+//! its own conventional name before the parent's bound one) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0
+//! at level 8 in a Laravel 13 app, with each class in its own autoloaded file.
 //! Type/PunTableAttributeTest.json (Laravel 13's `#[Table]` naming a model's table, named or positional, inherited by a
 //! subclass, and a declared `$table` winning over it) has its assertions and errors from PHPStan 2.3.7 with Larastan
 //! 3.15.0 at level 8 in a Laravel 13 app with a `users` table.

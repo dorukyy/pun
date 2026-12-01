@@ -188,11 +188,7 @@ tests/Type/data/model-collections-l13-4.php:19
 tests/Type/data/model-collections-l13-4.php:20
 tests/Type/data/model-collections-l13-4.php:21
 tests/Type/data/model-collections-l13-4.php:22
-tests/Type/data/model-factories.php:112
-tests/Type/data/model-factories.php:113
 tests/Type/data/model-factories.php:116
-tests/Type/data/model-factories.php:118
-tests/Type/data/model-factories.php:121
 # new in Larastan 3.11+: config file resolution (nested and replaced config files, `config()` of a whole file) is not ported
 tests/Type/data/config-file-resolution.php:14
 tests/Type/data/config-file-resolution.php:17
