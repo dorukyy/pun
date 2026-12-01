@@ -539,6 +539,38 @@ fn build_prelude(php_version: u32) -> (CodebaseMetadata, SymbolReferences) {
             ));
         }
     }
+    // Mago's stubs key the rows of `mysqli_result::fetch_assoc()` and `fetch_all()` (and their functions) by
+    // `int|string`, where PHPStan's function map keys `fetch_assoc()`'s by column name (`string`) and lists
+    // `fetch_all()`'s as plain `array`s.
+    for (class, name) in [
+        ("mysqli_result", "fetch_assoc"),
+        ("mysqli_result", "fetch_all"),
+        ("", "mysqli_fetch_assoc"),
+        ("", "mysqli_fetch_all"),
+    ] {
+        let variants = if class.is_empty() {
+            builtins.functions.get(name).map(|f| f.variants.as_slice())
+        } else {
+            builtins
+                .classes
+                .get(class)
+                .and_then(|c| c.methods.get(name))
+                .map(|m| m.variants.as_slice())
+        };
+        if let Some(function) = metadata
+            .function_likes
+            .get_mut(&(mago_word::word(class), mago_word::word(name)))
+            && let Some(span) = function
+                .return_type_metadata
+                .as_ref()
+                .or(function.return_type_declaration_metadata.as_ref())
+                .map(|t| t.span)
+            && let Some([variant]) = variants
+            && let Some(reflected) = crate::larastan::config::type_from_text(variant.ret.as_bytes())
+        {
+            function.return_type_metadata = Some(TypeMetadata::new(reflected, span));
+        }
+    }
     use mago_codex::ttype::{TType, TypeRef};
     // a callable parameter of a built-in function takes PHPStan's signature (`spl_autoload_register()`'s callback
     // takes a `string`, not Mago's `class-string`), which a closure sent to it is typed from
