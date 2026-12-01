@@ -470,6 +470,22 @@ fn build_prelude(php_version: u32) -> (CodebaseMetadata, SymbolReferences) {
             function.return_type_metadata = Some(TypeMetadata::new(reflected, span));
         }
     }
+    // Mago's stubs narrow the filename of `is_file()`, `is_dir()`, `is_link()`, `file_exists()` and `is_writeable()`
+    // to `non-empty-string|Stringable` when true; PHPStan's stubs/file.stub asserts nothing on them.
+    for name in [
+        "file_exists",
+        "is_dir",
+        "is_file",
+        "is_link",
+        "is_writeable",
+    ] {
+        if let Some(function) = metadata
+            .function_likes
+            .get_mut(&(mago_word::empty_word(), mago_word::word(name)))
+        {
+            function.if_true_assertions.clear();
+        }
+    }
     use mago_codex::ttype::{TType, TypeRef};
     // a callable parameter of a built-in function takes PHPStan's signature (`spl_autoload_register()`'s callback
     // takes a `string`, not Mago's `class-string`), which a closure sent to it is typed from

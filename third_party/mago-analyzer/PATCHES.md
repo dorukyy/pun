@@ -4873,3 +4873,12 @@ an empty string) only in the truthy context. The negated `IsType(non-empty-strin
 `non-empty-string` there and became `*NEVER*` (shipfastlabs/pun#260). The `$matches` of the falsey context still come
 from the call's falsy assertions.
 `crates/pun-analyse/tests/preg_match_falsey_subject.rs` covers it against PHPStan 2.3.5.
+
+## array_filter() with a function's disjunctive assertion
+
+`invocation/array_filter.rs`: a function callback's assertions on one parameter (`@assert-if-true
+=non-empty-string|Stringable $filename`) form one disjunction, unless all are negations, as
+`invocation/post_process.rs` `resolve_invocation_assertion()` builds them for a call. Each member became its own clause
+before, so `array_filter($paths, is_readable(...))` asserted `non-empty-string` and `Stringable` together and gave
+`array{}`. `crates/pun-analyse/tests/fixtures/coverage/array-filter-function-callbacks` covers it against PHPStan 2.3.5
+(shipfastlabs/pun#263).
