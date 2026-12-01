@@ -1126,12 +1126,48 @@ impl BuiltinFunctions {
             values = Some(combine(values, &value));
         }
         if !general {
-            return None;
+            return Self::constant_array_replace(context, invocation);
         }
         let mut array = TKeyedArray::new();
         array.non_empty = non_empty || items.values().any(|(optional, _)| !optional);
         array.known_items = (!items.is_empty()).then(|| items.into());
         array.parameters = Some((Arc::new(keys?), Arc::new(values?)));
+        Some(TUnion::from_atomic(TAtomic::Array(TArray::Keyed(array))))
+    }
+
+    /// `ArrayReplaceFunctionReturnTypeExtension` when every argument is an array shape: each offset of a later
+    /// shape replaces the one before it, and an optional one adds its value to the one before it.
+    fn constant_array_replace(
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let mut items = KnownItems::default();
+        for argument in invocation.arguments() {
+            let ty = context.get_expression_type(argument.value()?)?;
+            let [TAtomic::Array(TArray::Keyed(array))] = ty.types.as_ref() else {
+                return None;
+            };
+            for (key, (optional, value)) in array.known_items.iter().flat_map(|items| items.iter())
+            {
+                match items.get_mut(key) {
+                    Some((_, existing)) if *optional => {
+                        *existing = combine_union_types(
+                            value,
+                            existing,
+                            context.codebase(),
+                            CombinerOptions::default(),
+                        );
+                    }
+                    Some(existing) => *existing = (false, value.clone()),
+                    None => {
+                        items.insert(*key, (*optional, value.clone()));
+                    }
+                }
+            }
+        }
+        let mut array = TKeyedArray::new();
+        array.non_empty = items.values().any(|(optional, _)| !optional);
+        array.known_items = (!items.is_empty()).then(|| items.into());
         Some(TUnion::from_atomic(TAtomic::Array(TArray::Keyed(array))))
     }
 
