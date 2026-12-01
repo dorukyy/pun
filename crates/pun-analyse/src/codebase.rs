@@ -486,6 +486,59 @@ fn build_prelude(php_version: u32) -> (CodebaseMetadata, SymbolReferences) {
             function.if_true_assertions.clear();
         }
     }
+    // Mago's stubs type `getallheaders()` and `apache_request_headers()` as `array<string, string>|false`, where
+    // PHPStan's function map says `array` (PHP 8 never returns false).
+    for name in ["getallheaders", "apache_request_headers"] {
+        if let Some(function) = metadata
+            .function_likes
+            .get_mut(&(mago_word::empty_word(), mago_word::word(name)))
+            && let Some(span) = function
+                .return_type_metadata
+                .as_ref()
+                .or(function.return_type_declaration_metadata.as_ref())
+                .map(|t| t.span)
+            && let Some([variant]) = builtins.functions.get(name).map(|f| f.variants.as_slice())
+            && let Some(reflected) = crate::larastan::config::type_from_text(variant.ret.as_bytes())
+        {
+            function.return_type_metadata = Some(TypeMetadata::new(reflected, span));
+        }
+    }
+    // `DOMXPath::query()`'s nodes are `DOMNode` in Mago's stubs and `DOMNameSpaceNode|DOMNode` in PHPStan's, where
+    // `DOMNameSpaceNode` does not extend `DOMNode`. The keys keep the declared case of a class name.
+    if let Some(query) = metadata
+        .function_likes
+        .iter_mut()
+        .find(|((class, name), _)| {
+            class.as_bytes().eq_ignore_ascii_case(b"DOMXPath")
+                && name.as_bytes().eq_ignore_ascii_case(b"query")
+        })
+        .map(|(_, query)| query)
+        && let Some(span) = query
+            .return_type_metadata
+            .as_ref()
+            .or(query.return_type_declaration_metadata.as_ref())
+            .map(|t| t.span)
+    {
+        let object = |name: &str| {
+            get_named_object(mago_word::word(name), None)
+                .types
+                .first()
+                .cloned()
+        };
+        if let (Some(namespace_node), Some(node)) = (object("DOMNameSpaceNode"), object("DOMNode"))
+        {
+            let list = TAtomic::Object(mago_codex::ttype::atomic::object::TObject::Named(
+                mago_codex::ttype::atomic::object::named::TNamedObject::new_with_type_parameters(
+                    mago_word::word("DOMNodeList"),
+                    Some(vec![TUnion::from_vec(vec![namespace_node, node])]),
+                ),
+            ));
+            query.return_type_metadata = Some(TypeMetadata::new(
+                TUnion::from_vec(vec![list, get_false().types[0].clone()]),
+                span,
+            ));
+        }
+    }
     use mago_codex::ttype::{TType, TypeRef};
     // a callable parameter of a built-in function takes PHPStan's signature (`spl_autoload_register()`'s callback
     // takes a `string`, not Mago's `class-string`), which a closure sent to it is typed from
