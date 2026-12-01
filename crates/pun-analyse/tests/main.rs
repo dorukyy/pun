@@ -87,6 +87,7 @@ mod duplicate_array_keys;
 mod duplicate_functions;
 mod dynamic_callable_references;
 mod dynamic_methods;
+mod empty_array_identity;
 mod error_marker;
 mod exception_codes;
 mod explicit_mixed_producers;

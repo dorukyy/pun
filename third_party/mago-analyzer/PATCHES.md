@@ -4834,3 +4834,13 @@ is read from its declaration too, as PHPStan does.
 key is narrowed to the array's key type, with its string form when the key may be a string (`int` adds a numeric
 string). Upstream also added `float` and `bool`, since PHP casts them to an offset, so a mixed key read the array back
 with `bool|float|int|string` and `$byCode[$row['code']]` was a possibly invalid key (shipfastlabs/pun#241).
+
+## `=== []` narrows to the empty array
+
+`assertion.rs` `get_empty_array_equality_assertions()`: a strict comparison with `[]` asserts the value is identical
+to `array{}` instead of upstream's `EmptyCountable`, which is `count($x) === 0`'s assertion and keeps a `Countable`
+(added for `mixed`). Only the empty array is identical to `[]`, and PHPStan's `TypeSpecifier` specifies the
+`ConstantArrayType` itself, so after `$ids = $defaults['ids'] ?? []` the true branch of `$ids === []` is `array{}`, not
+`array{}|Countable`, and `$ids[] = $id` is no offset access on `Countable` (shipfastlabs/pun#270). The false branch
+(`IsNotIdentical` of the empty array) still makes an array non-empty.
+`crates/pun-analyse/tests/empty_array_identity.rs` covers it against PHPStan 2.3.5.

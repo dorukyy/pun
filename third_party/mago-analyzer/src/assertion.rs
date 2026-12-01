@@ -1626,7 +1626,12 @@ where
 
     if let Some(var_name) = var_name {
         if is_identity {
-            if_types.insert(var_name, vec![vec![Assertion::EmptyCountable]]);
+            // Pun: `=== []` is true only for the empty array, so it narrows to `array{}` (a `Countable` is never
+            // identical to it), and `IsNotIdentical` still makes an array non-empty on the false branch.
+            if_types.insert(
+                var_name,
+                vec![vec![Assertion::IsIdentical(TAtomic::Array(TArray::Keyed(TKeyedArray::new())))]],
+            );
         } else {
             if_types.insert(
                 var_name,
