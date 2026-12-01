@@ -182,7 +182,16 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for FunctionCall<'arena> {
                         narrowed = alternatives;
                     }
                 }
-                artifacts.set_resolved_expression_type(&self.span(), narrowed);
+                // MutatingScope::isSpecifyExpressionTypeNoop(): specifying `is_dir()`, `is_file()` or `file_exists()`
+                // as `false` does nothing, so a later call is a `bool` again
+                let file_check = resolved_function.is_some_and(|name| {
+                    [b"is_dir".as_slice(), b"is_file", b"file_exists"]
+                        .iter()
+                        .any(|function| name.as_bytes().eq_ignore_ascii_case(function))
+                });
+                if !(file_check && narrowed.is_false()) {
+                    artifacts.set_resolved_expression_type(&self.span(), narrowed);
+                }
             }
             block_context.stable_method_calls.insert(id);
         }

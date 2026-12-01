@@ -4853,3 +4853,12 @@ The loop flattened the clauses, so `in_array(strtolower($scheme), ['http', 'http
 `'http'` and then to `*NEVER*`, and a later `strtolower($scheme) === 'https'` was always false
 (shipfastlabs/pun#259). PHPStan keeps the narrowed call's type (`'http'|'https'` for `trim()`).
 `crates/pun-analyse/tests/remembered_call_in_array.rs` covers it against PHPStan 2.3.5.
+
+## A false file check is not remembered
+
+`expression/call/function_call.rs`: a remembered `is_dir()`, `is_file()` or `file_exists()` call that an earlier
+condition narrowed to `false` keeps its declared `bool`, as PHPStan's `MutatingScope::isSpecifyExpressionTypeNoop()`
+does not specify these calls as `false` (the path may be created in between). In the race-safe
+`! is_dir($d) && ! @mkdir($d, 0700, true) && ! is_dir($d)`, the second `! is_dir($d)` was always true
+(shipfastlabs/pun#261). A `true` result and any other function's `false` are still remembered.
+`crates/pun-analyse/tests/file_check_false_noop.rs` covers it against PHPStan 2.3.5.
