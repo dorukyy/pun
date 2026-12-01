@@ -95,3 +95,33 @@ fn proc_open_pipes_and_key_details() {
     assert_eq!(want.len(), 6);
     assert_eq!(got, want);
 }
+
+/// `array_key_exists()` narrows a mixed key to the array's key type, never to `bool|float`, so reading the array with
+/// it is a valid key; an `int|bool` key keeps only its `int`.
+#[test]
+fn array_key_exists_narrows_the_key_to_the_array_keys() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/array-key-exists-key");
+    let mut project = Project::new(vec![root.join("Keys.php")], Vec::new());
+    project.level = 7;
+    let got: Vec<_> = run(&project)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.line, e.message, e.identifier))
+        .collect();
+    let oracle: Value =
+        serde_json::from_slice(&std::fs::read(root.join("expected-level7.json")).unwrap()).unwrap();
+    let want: Vec<_> = oracle["files"]["Keys.php"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["line"].as_i64().unwrap(),
+                e["message"].as_str().unwrap().to_string(),
+                e["identifier"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(want.len(), 3);
+    assert_eq!(got, want);
+}

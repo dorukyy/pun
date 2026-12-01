@@ -25,14 +25,10 @@ use mago_codex::ttype::comparator::atomic_comparator;
 use mago_codex::ttype::comparator::union_comparator;
 use mago_codex::ttype::get_array_value_parameter;
 use mago_codex::ttype::get_arraykey;
-use mago_codex::ttype::get_bool;
 use mago_codex::ttype::get_closed_resource;
-use mago_codex::ttype::get_false;
-use mago_codex::ttype::get_float;
 use mago_codex::ttype::get_mixed_keyed_array;
 use mago_codex::ttype::get_numeric_string;
 use mago_codex::ttype::get_open_resource;
-use mago_codex::ttype::get_true;
 use mago_codex::ttype::shared::EMPTY_KEYED_ARRAY_ATOMIC;
 use mago_codex::ttype::shared::EMPTY_STRING_ATOMIC;
 use mago_codex::ttype::union::TUnion;
@@ -970,6 +966,8 @@ fn add_possible_key_argument_type(
 
     let accepts_all_scalars = input_key_type.is_mixed() || input_key_type.has_scalar();
 
+    // Pun: ArrayKeyExistsFunctionTypeSpecifyingExtension narrows the key to the array's key type, with its string form
+    // when the key may be a string; PHP casts a float or bool key, so neither is ever kept.
     match key {
         TAtomic::Scalar(TScalar::Integer(integer)) => {
             if accepts_all_scalars
@@ -984,42 +982,15 @@ fn add_possible_key_argument_type(
                 add(TUnion::from_atomic(key.clone()), possible_type);
             }
 
-            if accepts_all_scalars || input_key_type.has_float() {
-                add(get_float(), possible_type);
-            }
-
-            if let Some(value) = integer.get_literal_value() {
-                if accepts_all_scalars || input_key_type.has_string() {
+            if accepts_all_scalars || input_key_type.has_string() {
+                if let Some(value) = integer.get_literal_value() {
                     add(TUnion::from_atomic(TAtomic::Scalar(TScalar::literal_string(i64_word(value)))), possible_type);
-                }
-
-                if accepts_all_scalars || input_key_type.has_bool() {
-                    if value == 0 {
-                        add(get_false(), possible_type);
-                    } else if value == 1 {
-                        add(get_true(), possible_type);
-                    }
-                }
-            } else {
-                if accepts_all_scalars || input_key_type.has_string() {
+                } else {
                     add(get_numeric_string(), possible_type);
                 }
-
-                if accepts_all_scalars || input_key_type.has_bool() {
-                    add(get_bool(), possible_type);
-                }
             }
         }
-        TAtomic::Scalar(TScalar::ArrayKey) => {
-            add(get_arraykey(), possible_type);
-            if accepts_all_scalars || input_key_type.has_float() {
-                add(get_float(), possible_type);
-            }
-
-            if accepts_all_scalars || input_key_type.has_bool() {
-                add(get_bool(), possible_type);
-            }
-        }
+        TAtomic::Scalar(TScalar::ArrayKey) => add(get_arraykey(), possible_type),
         _ => add(TUnion::from_atomic(key.clone()), possible_type),
     }
 }

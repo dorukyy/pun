@@ -4827,3 +4827,10 @@ the other branch's narrowing instead: after `if ($job->status !== 'failed') { $j
 `'failed'` and the next `=== 'failed'` was always true (shipfastlabs/pun#163). A property assigned in only one branch
 is read from its declaration too, as PHPStan does.
 `crates/pun-analyse/tests/branch_property_invalidation.rs` covers it against PHPStan 2.3.5.
+
+## array_key_exists() narrowing of the key
+
+`assertion.rs` `add_possible_key_argument_type()`: as ArrayKeyExistsFunctionTypeSpecifyingExtension, a non-constant
+key is narrowed to the array's key type, with its string form when the key may be a string (`int` adds a numeric
+string). Upstream also added `float` and `bool`, since PHP casts them to an offset, so a mixed key read the array back
+with `bool|float|int|string` and `$byCode[$row['code']]` was a possibly invalid key (shipfastlabs/pun#241).
