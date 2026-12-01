@@ -4,6 +4,7 @@ use mago_allocator::Arena;
 use mago_codex::assertion::Assertion;
 use mago_codex::identifier::function_like::FunctionLikeIdentifier;
 use mago_codex::ttype::TType;
+use mago_codex::ttype::add_optional_union_type;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::callable::TCallable;
 use mago_codex::ttype::atomic::callable::TCallableSignature;
@@ -159,17 +160,27 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for FunctionCall<'arena> {
             if let Some(assertions) = block_context.stable_method_call_assertions.get(&id).cloned()
                 && let Some(mut narrowed) = artifacts.get_expression_type(&self.span()).cloned()
             {
-                for assertion in assertions.iter().flatten() {
-                    narrowed = assertion_reconciler::reconcile(
-                        context,
-                        assertion,
-                        Some(&narrowed),
-                        None,
-                        block_context.flags.inside_loop(),
-                        None,
-                        false,
-                        false,
-                    );
+                // a clause is a disjunction (`in_array()`'s needle is one of the haystack's values): its type is the
+                // union of each alternative's narrowing, as `apply_method_call_assertions()` builds it
+                for clause in assertions.iter() {
+                    let mut alternatives = None;
+                    for assertion in clause {
+                        let candidate = assertion_reconciler::reconcile(
+                            context,
+                            assertion,
+                            Some(&narrowed),
+                            None,
+                            block_context.flags.inside_loop(),
+                            None,
+                            false,
+                            false,
+                        );
+                        alternatives =
+                            Some(add_optional_union_type(candidate, alternatives.as_ref(), context.codebase));
+                    }
+                    if let Some(alternatives) = alternatives {
+                        narrowed = alternatives;
+                    }
                 }
                 artifacts.set_resolved_expression_type(&self.span(), narrowed);
             }

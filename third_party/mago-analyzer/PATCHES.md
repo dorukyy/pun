@@ -4844,3 +4844,12 @@ to `array{}` instead of upstream's `EmptyCountable`, which is `count($x) === 0`'
 `array{}|Countable`, and `$ids[] = $id` is no offset access on `Countable` (shipfastlabs/pun#270). The false branch
 (`IsNotIdentical` of the empty array) still makes an array non-empty.
 `crates/pun-analyse/tests/empty_array_identity.rs` covers it against PHPStan 2.3.5.
+
+## A remembered function call narrowed by a disjunction
+
+`expression/call/function_call.rs`: the assertions remembered for a function call are applied clause by clause, each
+clause the union of its alternatives' narrowings, as `apply_method_call_assertions()` already does for a method call.
+The loop flattened the clauses, so `in_array(strtolower($scheme), ['http', 'https'], true)` narrowed the call to
+`'http'` and then to `*NEVER*`, and a later `strtolower($scheme) === 'https'` was always false
+(shipfastlabs/pun#259). PHPStan keeps the narrowed call's type (`'http'|'https'` for `trim()`).
+`crates/pun-analyse/tests/remembered_call_in_array.rs` covers it against PHPStan 2.3.5.
