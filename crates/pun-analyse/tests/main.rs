@@ -51,6 +51,7 @@ mod class_constant_initializers;
 mod class_constants;
 mod class_names;
 mod clone_inference;
+mod closure_by_ref_parameters;
 mod closure_capture_writes;
 mod closure_freshness;
 mod closure_from_callable;

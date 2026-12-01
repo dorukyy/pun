@@ -25,3 +25,12 @@ remains because the upstream lexer unit tests use it. Sibling Mago dependencies 
   references, and codex's `builder.rs` builds `TString::decimal_integer()` from them (see codex PATCHES.md
   "Decimal-integer string accessories"). `tests/decimal_string_producers.rs` and `tests/refined_isset_keys.rs` check
   this, as does the `levels` case `NonexistentOffsetInArrayDimFetchRuleTest::testUnsealedArrayShapes`.
+
+## A by-reference callable parameter without a name
+
+`parser/internal/type/composite.rs`: an `&` followed by `=`, `,` or `)` ends the type as a by-reference marker, as one
+followed by a variable or `...` already did, instead of starting an intersection. PHPStan's lexer reads `&` as
+`TOKEN_REFERENCE` before any of these (`&(?=\s*+(?:[.,=)]|\$))`), so `\Closure(string, ?array<string, mixed>&=): bool`
+takes its second argument by reference. The intersection failed to parse, the closure type took no argument by
+reference, and a method that passed its own by-ref parameter on to it was reported as never assigning it
+(shipfastlabs/pun#265). `crates/pun-analyse/tests/closure_by_ref_parameters.rs` covers it against PHPStan 2.3.5.

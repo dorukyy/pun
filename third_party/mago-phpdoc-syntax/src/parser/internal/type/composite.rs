@@ -65,7 +65,14 @@ where
                         && !self
                             .stream
                             .lookahead(1)
-                            .is_some_and(|t| matches!(t.kind, TokenKind::Variable | TokenKind::Ellipsis)) =>
+                            .is_some_and(|t| matches!(
+                                t.kind,
+                                TokenKind::Variable
+                                    | TokenKind::Ellipsis
+                                    | TokenKind::Equals
+                                    | TokenKind::Comma
+                                    | TokenKind::RightParenthesis
+                            )) =>
                 {
                     let left = self.alloc(inner);
                     let ampersand = self.stream.consume_span()?;
