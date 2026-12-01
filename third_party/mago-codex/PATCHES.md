@@ -1514,3 +1514,12 @@ extended parameters are merged in. The parent class merges after the class's tra
 class's own, and `Dog::factory()` was `AnimalFactory` where PHPStan reads the class's `@use` (shipfastlabs/pun#272).
 `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunInheritedFactoriesTest.json` covers it against PHPStan 2.3.7
 with Larastan 3.15.0.
+
+## A union keeps an interface that requires its class
+
+`ttype/combiner.rs` `scrape_type_properties()`: the expander turns an interface with `@phpstan-require-extends Tag`
+into `TagContract&Tag`, which contains `Tag` and is contained by it. Combining it with `Tag` dropped the intersection
+and kept `Tag`, so `@return TagContract|Tag` read as `Tag` and a later `instanceof Tag` was always true. When the
+incoming plain object is also contained by the intersection, the intersection stays, as PHPStan's
+`TypeCombinator::union()` keeps `TagContract` (shipfastlabs/pun#237).
+`crates/pun-analyse/tests/fixtures/coverage/require-extends-unions` covers it against PHPStan 2.3.5.

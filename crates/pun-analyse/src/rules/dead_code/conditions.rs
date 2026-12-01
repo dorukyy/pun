@@ -850,6 +850,19 @@ fn compare(c: &mut Checker, b: &Binary) {
         if value && last == Some(true) {
             return;
         }
+        // Mago expands an interface that requires a class (`@phpstan-require-extends Tag`) to `TagContract&Tag`, which
+        // is always a `Tag`; PHPStan's `Tag` is only maybe a supertype of `TagContract`
+        let requires = |t: &Type| {
+            matches!(t, Type::Object(name, ..) if c.codebase.get_class_like(name.as_bytes()).is_some_and(|k| {
+                !k.require_extends.is_empty() || !k.require_implements.is_empty()
+            }))
+        };
+        if value
+            && requires(&left)
+            && !super::super::declared::with_classes(c, || is_super_type_of(&right, &left)).yes()
+        {
+            return;
+        }
         format!("Instanceof between {l} and {r} will always evaluate to {text}.")
     } else if kind.is_empty() {
         format!("Comparison operation \"{sigil}\" between {l} and {r} is always {text}.")

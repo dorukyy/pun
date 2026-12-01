@@ -1298,6 +1298,16 @@ fn scrape_type_properties(
                     || named_object.is_exact || existing_object.is_exact
                     || named_object.has_type_parameters() || existing_object.has_type_parameters() {
                     if is_atomic_intersection_contained_by(existing_type, &atomic, codebase) {
+                        // Pun: an interface that requires a class (`@phpstan-require-extends Tag`) is expanded to
+                        // `TagContract&Tag`, which equals `Tag`; PHPStan's union keeps the interface, so the
+                        // intersection stays when the plain object is also contained by it
+                        if existing_object.has_intersection_types()
+                            && !named_object.has_intersection_types()
+                            && is_atomic_intersection_contained_by(&atomic, existing_type, codebase)
+                        {
+                            return;
+                        }
+
                         types_to_remove.push(index);
                         continue;
                     }
