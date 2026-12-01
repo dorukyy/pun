@@ -703,6 +703,17 @@ where
         formula_size_threshold,
     )?;
 
+    // PregMatchTypeSpecifyingExtension specifies the subject (`non-empty-string`) only in the truthy context: a
+    // synthetic clause keeps the call's negation a disjunction, so the falsey side does not narrow the subject to what
+    // the truthy side excludes (`*NEVER*` after `$value === '' || preg_match(...)`)
+    if preg_match_arguments(expression, true).is_some() {
+        let span = expression.span();
+        let synthetic = Word::from(format!("*{}-{}", span.start.offset, span.end.offset).as_str());
+        let mut map = AssertionMap::default();
+        map.insert(synthetic, AssertionMap::from_iter([(Assertion::Truthy.to_hash(), Assertion::Truthy)]));
+        formula.push(Clause::new(map, conditional_object_id, creating_object_id, None, None, None));
+    }
+
     add_access_condition_clauses(
         expression,
         &mut formula,

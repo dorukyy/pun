@@ -192,6 +192,7 @@ mod phpdoc_iterable_unions;
 mod phpdoc_outside_native;
 mod phpdoc_unions;
 mod pipe_rule;
+mod preg_match_falsey_subject;
 mod project;
 mod property_exists_fetch;
 mod property_initialization;

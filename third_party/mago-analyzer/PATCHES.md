@@ -4862,3 +4862,14 @@ does not specify these calls as `false` (the path may be created in between). In
 `! is_dir($d) && ! @mkdir($d, 0700, true) && ! is_dir($d)`, the second `! is_dir($d)` was always true
 (shipfastlabs/pun#261). A `true` result and any other function's `false` are still remembered.
 `crates/pun-analyse/tests/file_check_false_noop.rs` covers it against PHPStan 2.3.5.
+
+## The falsey side of `preg_match()` keeps its subject
+
+`formula.rs` `get_base_formula()`: the formula of a `preg_match()` or `preg_match_all()` call carries a synthetic
+clause, as `get_preg_match_comparison_formula()` gives `preg_match() === 1`, so its negation is a disjunction.
+PHPStan's `PregMatchTypeSpecifyingExtension` specifies the subject (`non-empty-string` for a pattern that cannot match
+an empty string) only in the truthy context. The negated `IsType(non-empty-string)` subtracted nothing from a
+`string`, but on the false branch of `$value === '' || preg_match('/x/', $value)` the subject was already
+`non-empty-string` there and became `*NEVER*` (shipfastlabs/pun#260). The `$matches` of the falsey context still come
+from the call's falsy assertions.
+`crates/pun-analyse/tests/preg_match_falsey_subject.rs` covers it against PHPStan 2.3.5.
