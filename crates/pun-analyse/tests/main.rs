@@ -247,6 +247,7 @@ mod unmatched_ignores;
 mod unpacked_appends;
 mod unpacked_keys;
 mod unpacked_overloads;
+mod unsealed_shape_accepts;
 mod unsealed_shape_parameters;
 mod unset;
 mod unset_global_scope;
