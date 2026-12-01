@@ -52,6 +52,7 @@ pub(super) fn registry(
     registry.register_function_provider(ConstantSprintf);
     registry.register_function_provider(ReplaceOfMixed);
     registry.register_function_provider(StrtotimeOfMixed);
+    registry.register_function_provider(Hrtime);
     registry.register_function_provider(GetClass);
     registry.register_function_provider(ClassRelations);
     // IteratorToArrayFunctionReturnTypeExtension: the iterable value type, which reads an intersection's members
@@ -84,6 +85,7 @@ pub(super) fn registry(
     registry.register_function_provider(super::argument_based::ArgumentBased);
     registry.register_function_assertion_provider(super::in_array::InArray);
     registry.register_function_provider(super::date_format::DateFormat);
+    registry.register_function_provider(super::date_format::Date);
     registry.register_method_provider(super::date_format::DateFormat);
     registry.register_method_provider(super::randomizer::Randomizer);
     registry.register_method_provider(super::enum_methods::EnumMethods);
@@ -1847,6 +1849,52 @@ impl FunctionReturnTypeProvider for StrtotimeOfMixed {
             .as_ref()
             .or(function.return_type_declaration_metadata.as_ref())?;
         Some(benevolent(ret.type_union.clone()))
+    }
+}
+
+/// HrtimeFunctionReturnTypeExtension: `hrtime(true)` is the benevolent `(float|int<1, max>)`, `hrtime()` and
+/// `hrtime(false)` the `[seconds, nanoseconds]` list, neither `false`.
+struct Hrtime;
+
+impl Provider for Hrtime {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for Hrtime {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"hrtime")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let array =
+            crate::larastan::config::type_from_text(b"array{int<1, max>, int<0, 999999999>}")?;
+        let number = benevolent(crate::larastan::config::type_from_text(
+            b"int<1, max>|float",
+        )?);
+        let Some(argument) = invocation.get_argument(0, &[b"as_number"]) else {
+            return Some(array);
+        };
+        let argument = context.get_expression_type(argument)?;
+        Some(if argument.is_true() {
+            number
+        } else if argument.is_false() {
+            array
+        } else {
+            TUnion::from_vec(
+                array
+                    .types
+                    .iter()
+                    .chain(number.types.iter())
+                    .cloned()
+                    .collect(),
+            )
+        })
     }
 }
 
