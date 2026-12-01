@@ -70,15 +70,14 @@ pub(super) fn model_factory(
             }
         }
     };
-    let Some(factory) =
-        factory_class(codebase, model, b"newFactory").or_else(|| naming_factory(codebase, model))
+    // HasFactory's `factory()` returns its TFactory: a concrete factory when the model binds it (`@use
+    // HasFactory<UserFactory>`), also when `newFactory()` is overridden with an abstract `Factory<Model>`; else
+    // nothing Larastan can use, which makes the call an ErrorType
+    let Some(factory) = factory_class(codebase, model, b"newFactory")
+        .or_else(|| naming_factory(codebase, model))
+        .or_else(|| factory_class(codebase, model, b"factory"))
     else {
-        // HasFactory's `factory()` returns its TFactory: a concrete factory when the model binds it (`@use
-        // HasFactory<UserFactory>`), else nothing Larastan can use, which makes the call an ErrorType
-        return match factory_class(codebase, model, b"factory") {
-            Some(_) => None,
-            None => Some(mago_codex::ttype::get_error()),
-        };
+        return Some(mago_codex::ttype::get_error());
     };
     factory_type(codebase, invocation, factory.as_bytes(), single)
 }
