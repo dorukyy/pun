@@ -1026,6 +1026,7 @@ separate native reflection in PHPStan; typed closure and callable output referen
 while a named function's non-nullable native reference remains an input. The public `variables` fixture
 checks positional, named, variadic, arrow, and typed-callable outputs alongside ordinary value and native
 input-reference controls. Expectations come from PHPStan 2.3.1.
+
 ## Generic array keys after unset
 
 `src/statement/unset.rs` (`unset_member()`, `unset_keyed()` and `subtract_key()`) ports generic key
@@ -3625,6 +3626,7 @@ The builder follows these PHPStan handlers:
 `TryCatchHandler`'s "previously removed throw points" is also ported. When no remaining throw point
 matches, a catch of `Throwable` takes the try block's call throw points, including those an earlier catch
 removed.
+
 ## Keyless yield keys
 
 `src/expression/yield.rs` gives `yield $value` the inferred key type `int` instead of `int<0, max>`, as PHPStan's
@@ -3842,6 +3844,7 @@ post-argument scope, so the catch of `try { $object->{$method}(); } catch (Error
 `statement/function_like/mod.rs`: a variadic parameter that named arguments can fill is `array<int<0, max>|string, T>`
 inside the body, as MutatingScope::enterFunctionLike() types it, not `array<array-key, T>`. Only a natively variadic
 parameter is an array in the body: `@param mixed ...$tags` on a plain `$tags` leaves it `mixed`.
+
 ## Larastan type-test parity (inline `@var`, `offsetGet()`, `__call()`, try clauses)
 
 - `utils/docblock.rs` `insert_variable_from_docblock()`: an inline `@var` drops the clauses that mention the
@@ -4404,6 +4407,7 @@ PHPStan's CoalesceHandler specifies the fetch on the isset-success edge too, and
 `$row->item_id ?? 'none'` on a `mixed` `$row`, `$row->item_id` stays `mixed`. Pun's `no-always-true-if` port read
 `!($row->item_id !== null)` in a loop as always true from the leftover `null`
 (`crates/pun-lint/tests/rector/RemoveAlwaysTrueIfConditionRector/Oracle/skip_coalesced_property_in_loop.php.inc`).
+
 ## `collection-of` returns that hold a template
 
 `invocation/resolver.rs` `resolve_union()`: a `collection-of` atom left in a call's resolved return type because its
@@ -4411,6 +4415,7 @@ model is still a template (`HasMany<TRow, User>::get()` inside a method template
 mago-codex's `expander::collection_of_unresolvable()`, as PHPStan's `ResolvedFunctionVariantWithOriginal` resolves
 late-resolvable types. Without it the return type was the unknown class `collection-of` (shipfastlabs/pun#38, item
 5). `pun-analyse/tests/fixtures/larastan-types/Type/PunTemplateRelationCollectionsTest.json` covers it.
+
 ## `$this` returns take the `@phpstan-this-out` type
 
 `invocation/return_type_fetcher.rs`: a method whose return type is exactly `$this` and that declares a
@@ -4423,6 +4428,7 @@ ResolvedFunctionVariantWithOriginal's object callback does without a template ar
 argument toggle does a covariant position keep the exact type. `through(fn (User $user): array => ['id' => $user->id])`
 is `LengthAwarePaginator<int, array{id: int}>` and `Box<covariant T>::map(fn () => 5)` is `Box<int>`.
 `pun-analyse/tests/fixtures/larastan-types/Type/PunPaginatorThroughTest.json` covers it.
+
 ## Contract forwards find no properties
 
 `resolver/property.rs`: pun-analyse forwards a Laravel contract to its concrete class, and the auth contracts
@@ -4432,6 +4438,7 @@ AuthsMethodsExtension find methods only, so a property lookup skips those mixins
 `$user->can()` from `App\User` but `$user->email` stays `property.notFound` (shipfastlabs/pun#57). A docblock
 `@mixin` carries its tag's span and is unaffected.
 `pun-analyse/tests/fixtures/larastan-types/Type/PunAuthContractsTest.json` covers it.
+
 ## Match subjects that hold a synthetic variable
 
 `variable_flow/builder.rs` `expression()`: a `match` whose subject has no expression id (`$order?->kind`,
@@ -4440,6 +4447,7 @@ subject's span. Its flow was recorded under that span, replacing the subject's, 
 `$order` was reported `variable.unused`, where PHPStan's VariableFlowBuilder reads the subject expression
 (shipfastlabs/pun#48). The synthetic variable records no flow. `crates/pun-analyse/tests/match_subject_reads.rs`
 covers it.
+
 ## Trait templates bound by the using class's `@use`
 
 `statement/function_like/mod.rs` `trait_context_templates()`, called from `expand_type_union()`: a trait method
@@ -4449,6 +4457,7 @@ analysed in the context of its using class (`trait_context_class`) kept the trai
 template type map. The expanded signature types now replace the trait's templates with the class's `@use` arguments
 (from `template_extended_parameters`), also inside the constraint of the method's own templates
 (shipfastlabs/pun#50). `crates/pun-analyse/tests/trait_use_templates.rs` covers it.
+
 ## Trait overrides between a parameter and its documented ancestor
 
 `statement/function_like/mod.rs` `trait_context_parameter_type()`: a trait method analysed in its using class takes
@@ -4457,6 +4466,7 @@ method is itself an untyped trait override (`AppInvoice extends VendorInvoice`, 
 `Model::fireModelEvent()`), the walk stopped there and `$event` was `mixed`. PhpDocInheritanceResolver walks on to
 the original declaration, so the walk now continues past a parent whose method a trait declares without a PHPDoc type
 (shipfastlabs/pun#60). `crates/pun-analyse/tests/trait_override_chains.rs` covers it.
+
 ## Instanceof narrowing of subtracted objects
 
 `reconciler/assertion_reconciler.rs` `intersect_atomic_with_atomic()`: two named classes that cannot form an
@@ -4487,12 +4497,14 @@ can be null (`containsNullsafe() && containsNull($receiverType)`). A plain fetch
 fetch or call after a `?->` link on a nullable receiver (`$h?->maybe->n`, `$h?->maybe->count()`) adds the null and marks
 it nullsafe, which the receiver checks remove before reporting `Cannot access property $n on Box|null`
 (shipfastlabs/pun#92). `crates/pun-analyse/tests/nullsafe_nullable_chains.rs` covers it.
+
 ## Method invocation kind is public
 
 `lib.rs` re-exports `invocation::MethodInvocationKind`, the kind `MethodTargetContext::invocation_kind` already carries
 publicly, so a provider can tell `$object->method()` from `Class::method()`. Pun's Larastan config provider types
 `get()` only on a repository instance, as ConfigRepositoryDynamicMethodReturnTypeExtension does, and leaves the
 `Config::get()` facade call `mixed`.
+
 ## Coalesce assignment on an offset of an empty array
 
 `expression/binary/null_coalesce.rs` `offset_is_absent()`: an offset of `array{}` (or an empty list) is absent for any
@@ -4501,6 +4513,7 @@ joins it with an isset-success scope that is never. `statement/loop/assignment_m
 also walks an assignment nested in the right side (`$r[] = $seen[$k] ??= $v`), so the loop analysis sees its target
 assigned. Without both, `$first[$key] ??= $box` in a loop typed the array's values as `mixed`
 (shipfastlabs/pun#113). `crates/pun-analyse/tests/coalesce_offset_values.rs` covers it against PHPStan 2.3.5.
+
 ## Fluent methods keep their arguments' narrowings
 
 `invocation/post_process.rs` `clear_object_property_narrowings()`: a method whose declared return type is `static` or
@@ -4508,12 +4521,14 @@ assigned. Without both, `$first[$key] ??= $box` in a loop typed the array's valu
 arguments, as ArgumentsHandler checks `ThisType($declaringClass)->isSuperTypeOf($returnType)` and `isPure()->no()`
 before invalidating one. So `$order->box !== null` survives `$shipment->add($order)` (shipfastlabs/pun#109).
 `crates/pun-analyse/tests/fluent_arguments.rs` covers it against PHPStan 2.3.5.
+
 ## Plugin assertions through a null coalesce
 
 `invocation/post_process.rs` `resolve_invocation_assertion()`: a plugin assertion whose argument is `$a ?? $b` and has
 no expression ID now targets `$a` when every assertion is a type that `$b` can never be, as TypeSpecifier's
 `createForExpr()` does in a true context. So `str_starts_with($a ?? '', 'sk_')` makes `$a` a `non-falsy-string`
 (shipfastlabs/pun#110). `crates/pun-analyse/tests/str_containing.rs` covers it against PHPStan 2.3.5.
+
 ## Ternary arm remainders of mixed and possibly empty arrays
 
 `expression/assignment/mod.rs` `ternary_assignment_conditions()`: an arm typed `mixed` against a `null` arm now
@@ -4522,6 +4537,7 @@ array, as `TypeCombinator::remove()` does in AssignHandler. Before, any `mixed` 
 overlapped `[]`. So after `$end = is_array($ends) ? ($ends[$k] ?? null) : null`, `is_array($end)` makes `$ends` an array,
 and after `$verbs = is_array($body) ? array_keys($body) : []`, `count($verbs) !== 1` returning does too
 (shipfastlabs/pun#111). `crates/pun-analyse/tests/ternary_arm_remainders.rs` covers it against PHPStan 2.3.5.
+
 ## array_map() prices a template callback with the array's values
 
 `plugin/libraries/stdlib/array/array_map.rs`: for an array without known items, a callback whose return type names
@@ -4531,6 +4547,7 @@ ArrayMapFunctionReturnTypeExtension does for every array, so an omitted paramete
 callbacks keep the declared signature. Pun's `ConstantArrayMap` (`crates/pun-analyse/src/rules/return_types.rs`) runs the
 provider for such callbacks as it does for constant arrays. `crates/pun-analyse/tests/first_class_template_defaults.rs` covers a list and a
 keyed array against PHPStan 2.3.5.
+
 ## Closure parameters inferred from their call sites (bleeding edge)
 
 `template_arguments.rs` `Solver::resolve_observation()`: a closure parameter's marker now resolves through
@@ -4541,6 +4558,7 @@ takes the parameter defaults, which `expression/closure.rs` and `expression/arro
 optional parameter's default as a contravariant observation, as `collectSites()` does; an argument read from a
 possibly-missing offset no longer leaves the parameter possibly undefined (shipfastlabs/pun#123).
 `crates/pun-analyse/tests/bleeding_edge_closure_parameters.rs` covers it against PHPStan 2.3.5 with `bleedingEdge.neon`.
+
 ## A raw declared class is no template-argument send target
 
 `template_arguments.rs` `Observed::observe_send()`: a declared object's argument that type expansion filled in for a
@@ -4550,6 +4568,7 @@ pass learns nothing from it; Mago sent the markers to the template bounds and re
 `fn (): Models => new Models([new Apple])` to `Models<int|string, object>` when `Models` inherits its constructor
 (shipfastlabs/pun#124). `crates/pun-analyse/tests/bleeding_edge_inherited_constructors.rs` covers it against PHPStan
 2.3.5 with `bleedingEdge.neon`.
+
 ## Array pointer functions read their array
 
 `invocation/arguments.rs` `is_argument_mutated_by_reference()`: `end()`, `reset()`, `next()` and `prev()` take their

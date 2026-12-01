@@ -1156,6 +1156,7 @@ bounds. The check sits at the top of upstream 1.61's new `resolve_unbound_generi
 type_parameters, union)` signature, so it also covers that function's new caller,
 `get_iterator_method_return_type()`. mago-analyzer's foreach over `$this` uses it so the loop variables are the
 class's own templates.
+
 ## Invariant generic arguments that accept anything
 
 `ttype/comparator/generic_comparator.rs` `is_contained_by()`: an invariant template argument is not checked for
@@ -1367,6 +1368,7 @@ not an instance property. `pun-analyse/tests/fixtures/larastan-types/Type/PunObj
 and keeps the template as the collection's model, giving `Collection<int, TRow of Model>`. mago-analyzer's
 `resolve_union()` calls it (mago-analyzer's PATCHES.md, "`collection-of` returns that hold a template";
 shipfastlabs/pun#38, item 5).
+
 ## Type aliases of a used trait
 
 `ttype/atomic/alias/mod.rs` `TAlias::resolve()`: a trait method analysed in the context of its using class builds its
@@ -1375,6 +1377,7 @@ trait declares, and resolved to `mixed`. PHPStan resolves the trait's docblocks 
 the class neither declares nor imports is now looked up on the traits it uses (and theirs); a class's own docblocks
 never build such an alias, as its type context does not hold the trait's aliases (shipfastlabs/pun#49).
 `crates/pun-analyse/tests/trait_type_aliases.rs` covers it.
+
 ## Trait method copies, parents first
 
 `populator/docblock.rs` `inherit_trait_method_docblocks()`: the classes whose trait method gets its own copy were
@@ -1383,6 +1386,7 @@ handled in name order, so `AppInvoice` (extending `VendorInvoice`, each using a 
 `$event` and `$halt` were reported `missingType.parameter`. PHPStan's PhpDocInheritanceResolver walks up to the original
 declaration. The copies are now built parents first (shipfastlabs/pun#60).
 `crates/pun-analyse/tests/trait_override_chains.rs` covers it.
+
 ## Mixed exclusions joined with accessory intersections
 
 `ttype/atomic/mixed/subtraction.rs` `union()`: joining `mixed~X` with a generic array or string that carries an
@@ -1395,6 +1399,7 @@ This is why `if (is_array($r) && isset($r[0]) && $r[0] instanceof X) { return; }
 the falsey branches join `mixed~Resp` with `non-empty-array&hasOffsetValue(0, mixed~null)` (laravel/ai
 `FakeRerankingGateway::marshalResponse()`). `pun-analyse/tests/fixtures/mixed-subtraction/array-guards.php`
 (namespace `MixedAccessoryJoins`) covers it, with PHPStan 2.3.5 and 2.3.7's identical output in `array-guards.json`.
+
 ## Objects inside a subtracted object's class
 
 `ttype/mod.rs` `intersect_atomic_types()`: intersecting `File~Remote` with a class inside `File` (`Document`) kept
