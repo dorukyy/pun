@@ -76,6 +76,7 @@ pub(super) fn registry(
     registry.register_method_provider(ClosureMethods(contents.to_vec()));
     registry.register_function_provider(super::array_fill::ArrayFill);
     registry.register_function_provider(super::proc_open::ProcOpen);
+    registry.register_function_provider(super::compact::Compact);
     registry.register_function_provider(super::array_sum::ArraySum);
     registry.register_function_provider(super::range::Range);
     registry.register_function_provider(super::array_merge::ArrayMerge);

@@ -15,6 +15,7 @@ mod class_names;
 mod class_reflection;
 mod class_tags;
 mod classes;
+mod compact;
 mod conditional_return;
 mod constants;
 mod date_format;

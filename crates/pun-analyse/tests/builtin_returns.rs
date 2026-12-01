@@ -125,3 +125,38 @@ fn array_key_exists_narrows_the_key_to_the_array_keys() {
     assert_eq!(want.len(), 3);
     assert_eq!(got, want);
 }
+
+/// `compact()` with constant names returns the shape of those variables: a possibly undefined one is optional, an
+/// undefined one is left out, and a non-constant name gives `array<string, mixed>`.
+#[test]
+fn compact_returns_the_shape_of_its_variables() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compact");
+    let mut project = Project::new(vec![root.join("Compact.php")], Vec::new());
+    project.level = 7;
+    // PHPStan's default, which reports the possibly undefined `$label`
+    project.options.set(
+        pun_analyse::ProjectOptions::CHECK_MAYBE_UNDEFINED_VARIABLES,
+        true,
+    );
+    let got: Vec<_> = run(&project)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.line, e.message, e.identifier))
+        .collect();
+    let oracle: Value =
+        serde_json::from_slice(&std::fs::read(root.join("expected-level7.json")).unwrap()).unwrap();
+    let want: Vec<_> = oracle["files"]["Compact.php"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["line"].as_i64().unwrap(),
+                e["message"].as_str().unwrap().to_string(),
+                e["identifier"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(want.len(), 7);
+    assert_eq!(got, want);
+}
