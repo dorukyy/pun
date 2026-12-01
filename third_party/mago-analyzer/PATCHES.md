@@ -4882,3 +4882,12 @@ from the call's falsy assertions.
 before, so `array_filter($paths, is_readable(...))` asserted `non-empty-string` and `Stringable` together and gave
 `array{}`. `crates/pun-analyse/tests/fixtures/coverage/array-filter-function-callbacks` covers it against PHPStan 2.3.5
 (shipfastlabs/pun#263).
+
+## Arithmetic with a benevolent union operand
+
+`expression/binary/arithmetic.rs` `benevolent_operand()`: `+`, `-`, `*` and `/` with an operand that is a benevolent
+union (`strtotime()`'s `(int|false)`, `hrtime(true)`'s `(float|int<1, max>)`) give a benevolent union, as
+`InitializerExprTypeResolver::resolveCommonMath()` returns `TypeUtils::toBenevolentUnion()` of the result when either
+side is a `BenevolentUnionType`. `strtotime($entry['start']) + ($entry['days'] * 86400)` was the plain `float|int`, so
+passing it to `date()` was reported (shipfastlabs/pun#245).
+`crates/pun-analyse/tests/fixtures/coverage/benevolent-mixed-builtins` covers it against PHPStan 2.3.5.

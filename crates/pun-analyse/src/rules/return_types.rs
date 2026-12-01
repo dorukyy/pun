@@ -51,6 +51,7 @@ pub(super) fn registry(
     registry.register_function_provider(Benevolent);
     registry.register_function_provider(ConstantSprintf);
     registry.register_function_provider(ReplaceOfMixed);
+    registry.register_function_provider(StrtotimeOfMixed);
     registry.register_function_provider(GetClass);
     registry.register_function_provider(ClassRelations);
     // IteratorToArrayFunctionReturnTypeExtension: the iterable value type, which reads an intersection's members
@@ -1812,6 +1813,40 @@ impl FunctionReturnTypeProvider for Benevolent {
         Some(benevolent(
             function.return_type_metadata.as_ref()?.type_union.clone(),
         ))
+    }
+}
+
+/// StrtotimeFunctionReturnTypeExtension: `strtotime()` of a `mixed` value is the benevolent `(int|false)`.
+struct StrtotimeOfMixed;
+
+impl Provider for StrtotimeOfMixed {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for StrtotimeOfMixed {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"strtotime")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let time = context.get_expression_type(invocation.get_argument(0, &[b"datetime"])?)?;
+        if !time.is_mixed() {
+            return None;
+        }
+        let function = context
+            .codebase()
+            .get_function(invocation.function_name().as_bytes())?;
+        let ret = function
+            .return_type_metadata
+            .as_ref()
+            .or(function.return_type_declaration_metadata.as_ref())?;
+        Some(benevolent(ret.type_union.clone()))
     }
 }
 

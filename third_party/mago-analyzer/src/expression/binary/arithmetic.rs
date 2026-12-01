@@ -640,6 +640,7 @@ where
 
     let final_type = common_math_with_mixed(binary, &left_type, &right_type).unwrap_or(final_type);
     let final_type = integer_division(binary, &left_type, &right_type).unwrap_or(final_type);
+    let final_type = benevolent_operand(binary, &left_type, &right_type, final_type);
 
     assign_arithmetic_type(artifacts, final_type, binary);
 
@@ -709,6 +710,27 @@ fn common_math_with_mixed(binary: &Binary<'_>, left_type: &TUnion, right_type: &
     number.set_ignore_nullable_issues(true);
     number.set_ignore_falsable_issues(true);
     Some(number)
+}
+
+/// InitializerExprTypeResolver::resolveCommonMath(): `+`, `-`, `*` and `/` with a benevolent union operand
+/// (`strtotime()`'s `(int|false)`, `hrtime(true)`'s `(float|int<1, max>)`) give a benevolent union.
+fn benevolent_operand(binary: &Binary<'_>, left_type: &TUnion, right_type: &TUnion, result: TUnion) -> TUnion {
+    let benevolent = |t: &TUnion| t.ignore_nullable_issues() && t.ignore_falsable_issues() && t.types.len() > 1;
+    if !matches!(
+        binary.operator,
+        BinaryOperator::Addition(_)
+            | BinaryOperator::Subtraction(_)
+            | BinaryOperator::Multiplication(_)
+            | BinaryOperator::Division(_)
+    ) || result.types.len() < 2
+        || !(benevolent(left_type) || benevolent(right_type))
+    {
+        return result;
+    }
+    let mut result = result;
+    result.set_ignore_nullable_issues(true);
+    result.set_ignore_falsable_issues(true);
+    result
 }
 
 /// InitializerExprTypeResolver::resolveCommonMath(): a division of two integer types that integerRangeMath() does not
