@@ -107,6 +107,7 @@ mod file_check_false_noop;
 mod filter_functions;
 mod filtered_named_arguments;
 mod finally_entry_observation;
+mod finally_throw_points;
 mod finite_array_literal_keys;
 mod first_class_template_defaults;
 mod float_shape_keys;
