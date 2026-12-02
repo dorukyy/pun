@@ -358,12 +358,16 @@ impl Project {
                 .map(PathBuf::from)
                 .collect(),
         ));
+        // fileFinderScan leaves the analyseAndScan excludes out of scanDirectories. Composer's autoloaded files, the
+        // bootstrap files and scanFiles are not walked, so they keep their symbols whatever excludePaths says.
         for dir in strings(params, "scanDirectories") {
-            scanned.extend(php_files(Path::new(dir), &extensions));
+            scanned.extend(
+                (php_files(Path::new(dir), &extensions).into_iter())
+                    .filter(|f| !both.is_excluded(&display(f))),
+            );
         }
         let (composer, autoloaded) = composer_files(root, &extensions);
         scanned.extend(composer);
-        scanned.retain(|f| !both.is_excluded(&display(f)));
         let php_version = params
             .get_str("phpVersion")
             .and_then(|v| match v {

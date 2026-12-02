@@ -1164,6 +1164,66 @@ fn composer_autoloaded_classes_are_symbols() {
     );
 }
 
+/// An `[analyse] exclude` keeps files out of the analysis, not Composer's symbols out of the codebase (#273): with
+/// `vendor/*` excluded, a vendor package's `files` function and classmap class are still found, while the excluded
+/// project folder `legacy/` is neither analysed nor scanned. PHPStan 2.3.5 at level 0 with `paths: [app, legacy]`,
+/// `excludePaths: [legacy/*, vendor/*]` and `composer install`, with or without `scanDirectories: [vendor]`, reports
+/// only `legacy_helper` and `missing_helper` (and without the excludes only `missing_helper`). The mockery extension
+/// still finds its bundled interfaces, which live under the excluded `vendor/`, instead of panicking.
+#[test]
+fn excluded_vendor_keeps_composer_symbols() {
+    let installed = r#"{"packages":[{"name":"acme/helpers","install-path":"../acme/helpers","autoload":{"files":["helpers.php"],"classmap":["lib/"]}}]}"#;
+    let source = "<?php\n\nnamespace App;\n\nfunction run(): void\n{\n    acme_helper();\n    new \\AcmeMapped();\n    legacy_helper();\n    missing_helper();\n}\n";
+    for (name, extra) in [
+        ("excluded-vendor", ""),
+        (
+            "excluded-vendor-mockery",
+            "\n[extensions]\nmockery = \"on\"\n",
+        ),
+        (
+            "excluded-vendor-scanned",
+            "scan = [\"vendor\"]\n\n[extensions]\nmockery = \"on\"\n",
+        ),
+    ] {
+        let toml = format!(
+            "[analyse]\npreset = \"basic\"\npaths = [\"app\", \"legacy\"]\nexclude = [\"legacy/*\", \"vendor/*\"]\n{extra}"
+        );
+        let d = project(
+            "analyse",
+            name,
+            &[
+                ("pun.toml", &toml),
+                ("vendor/composer/installed.json", installed),
+                (
+                    "vendor/acme/helpers/helpers.php",
+                    "<?php\n\nfunction acme_helper(): int\n{\n    return 1;\n}\n",
+                ),
+                (
+                    "vendor/acme/helpers/lib/AcmeMapped.php",
+                    "<?php\n\nclass AcmeMapped\n{\n}\n",
+                ),
+                (
+                    "legacy/helpers.php",
+                    "<?php\n\nfunction legacy_helper(): int\n{\n    return 1 + \"x\";\n}\n",
+                ),
+                ("app/a.php", source),
+            ],
+        );
+        let a = d.join("app/a.php");
+        assert_eq!(
+            run(&d, &[PUN, "analyse"], &["--error-format=raw"]),
+            (
+                format!(
+                    "{a}:9:Function legacy_helper not found.\n{a}:10:Function missing_helper not found.\n",
+                    a = a.display()
+                ),
+                Some(1)
+            ),
+            "{name}"
+        );
+    }
+}
+
 /// `[analyse] report-unmatched = false` is PHPStan's `reportUnmatchedIgnoredErrors: false`: PHPStan 2.3.5 reports
 /// neither the unused `@phpstan-ignore-line` nor the entry that matches nothing with it, and both without it.
 #[test]

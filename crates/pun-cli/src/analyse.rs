@@ -182,7 +182,7 @@ fn run_error(message: String, hint: Option<String>) -> anyhow::Error {
 }
 
 /// The project pun-analyse works on: the analysed files, Composer's autoloaded files for symbols (classmap
-/// and `files` entries minus the excludes), the target PHP version, and `[analyse]` as PHPStan's parameters (the level, `stubFiles`,
+/// and `files` entries, excluded or not), the target PHP version, and `[analyse]` as PHPStan's parameters (the level, `stubFiles`,
 /// `ignoreErrors`, Larastan, rule options). Only the enabled rules' identifiers are reported.
 fn project(
     cfg: &Config,
@@ -213,6 +213,9 @@ fn project(
         Key::Str("phpVersion".into()),
         Value::Int(i64::from(cfg.analyse_php_version.id())),
     );
+    let scan_dirs = (params.remove(&Key::from("scanDirectories")))
+        .and_then(|d| d.as_array().cloned())
+        .unwrap_or_default();
     let mut project = pun_analyse::Project::from_config(&cfg.root, &params);
     // PHPStan's analysedPathsFromConfig: the configured paths. Their files that are not analysed still declare
     // symbols, as PHPStan's source locator finds them, and decide with the analysed paths which unmatched entries an
@@ -229,9 +232,15 @@ fn project(
         let configured = crate::finder::files(cfg, Some(Command::Analyse), &[])?;
         (project.scanned).extend(configured.into_iter().filter(|f| !analysing.contains(f)));
     }
+    // PHPStan's excludePaths drop only the files its directory walks find (fileFinderScan): those of the paths, which
+    // the finder already left out, and of scanDirectories, walked here with the excludes. Composer's autoloaded
+    // classes and `files`, the bootstrap files and scanFiles still declare their symbols, as PHPStan loads them
+    // through Composer's autoloader or by name, so an excluded `vendor/*` hides nothing.
     let excluded = Exclusions::new(cfg, Command::Analyse)?;
-    // PHPStan's PSR-4 and PSR-0 locators ignore excludePaths: an excluded class is still found by its name.
-    project.scanned.retain(|p| !excluded.is_excluded(p));
+    for dir in scan_dirs.values().filter_map(Value::as_str) {
+        let found = pun_analyse::php_files(Path::new(dir), &["php".into()]);
+        (project.scanned).extend(found.into_iter().filter(|f| !excluded.is_excluded(f)));
+    }
     // tomasvotruba/type-coverage's rules report nothing when the analysed paths are not the configured ones
     // (ScopeConfigurationResolver::areFullPathsAnalysed): the counts would cover only part of the project.
     let full_paths = analysed_paths == from_config
