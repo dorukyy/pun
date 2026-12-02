@@ -4910,3 +4910,13 @@ union (`strtotime()`'s `(int|false)`, `hrtime(true)`'s `(float|int<1, max>)`) gi
 side is a `BenevolentUnionType`. `strtotime($entry['start']) + ($entry['days'] * 86400)` was the plain `float|int`, so
 passing it to `date()` was reported (shipfastlabs/pun#245).
 `crates/pun-analyse/tests/fixtures/coverage/benevolent-mixed-builtins` covers it against PHPStan 2.3.5.
+
+## Finally forgets what only the try body asserted
+
+`statement/try.rs`: the finally block's context is cloned from the try body's end, and the throw-point, catch and exit
+scopes merged into it carry only variable types. Its clauses and remembered call results
+(`stable_method_call_assertions`) therefore stayed those of the try body's end, so after
+`if (! is_file($image)) { throw ...; }` a later `is_file($image)` in finally was `true` and `if (is_file($image))`
+always true, where PHPStan's finally scope joins every throw point's scope and reads `bool`. When anything besides the
+try body's end enters finally, it now keeps only the clauses and remembered calls the statement's entry already had
+(shipfastlabs/pun#264). `crates/pun-analyse/tests/finally_throw_points.rs` covers it against PHPStan 2.3.5.
