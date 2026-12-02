@@ -4910,3 +4910,13 @@ union (`strtotime()`'s `(int|false)`, `hrtime(true)`'s `(float|int<1, max>)`) gi
 side is a `BenevolentUnionType`. `strtotime($entry['start']) + ($entry['days'] * 86400)` was the plain `float|int`, so
 passing it to `date()` was reported (shipfastlabs/pun#245).
 `crates/pun-analyse/tests/fixtures/coverage/benevolent-mixed-builtins` covers it against PHPStan 2.3.5.
+
+## A branch assignment unties a variable from the statement's entry
+
+`statement/if.rs`: after an `if`, a variable that a branch assigned but whose merged type did not change (`?int`
+assigned an `int` stays `int|null`) loses the clauses the statement's entry knew about it. They were dropped only
+through `remove_descendants()` when the type changed, so `$isFallback = $isFallbackAllowed && $stored === null;
+if ($isFallback) { $stored = 60; }` still tied `$isFallback` to `$stored === null`, and after `if ($stored === null)
+{ return 0; }` `! $isFallback` was reported as always true (shipfastlabs/pun#262). PHPStan's
+`MutatingScope::assignVariable()` drops a conditional expression that depends on the assigned variable.
+`crates/pun-analyse/tests/reassigned_dependency.rs` covers it against PHPStan 2.3.5.
