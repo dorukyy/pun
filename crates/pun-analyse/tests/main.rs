@@ -63,6 +63,7 @@ mod coalesce_inputs;
 mod coalesce_nullable_receiver;
 mod coalesce_offset_values;
 mod coalesce_scope;
+mod compound_assign_known_offset;
 mod compound_assignment_reads;
 mod compound_signature_channels;
 mod conditional_type_correlation;
