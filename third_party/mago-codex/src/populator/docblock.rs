@@ -522,16 +522,23 @@ fn collect_inheritance_work(
             .filter(|interface| method_ids.contains_key(*interface))
             .copied()
             .collect();
+        let listed_position = |interface: Word| {
+            class_metadata.immediate_interface_position(interface, |name| codebase.get_class_like_by_word(name))
+        };
         if interfaces.len() > 1 {
-            // Prefer a redeclaration on a derived interface over its ancestors.
-            // Alphabetical order alone can select an ancestor's broader PHPDoc.
+            // The class's immediate interfaces come first, in the order it lists them, as PHPStan's
+            // PhpDocInheritanceResolver walks getImmediateInterfaces(). Among the others, prefer a redeclaration on a
+            // derived interface over its ancestors: alphabetical order alone can select an ancestor's broader PHPDoc.
             interfaces.sort_unstable_by_key(|interface| {
                 let depth =
                     codebase.class_likes.get(interface).map_or(0, |metadata| metadata.all_parent_interfaces.len());
-                (std::cmp::Reverse(depth), *interface)
+                (listed_position(*interface).unwrap_or(usize::MAX), std::cmp::Reverse(depth), *interface)
             });
         }
+        // Two interfaces documenting the method differently leave it undocumented, unless the first is an immediate
+        // interface: PHPStan then takes its PHPDoc whatever the later ones say.
         if let Some(first) = candidates.first().or_else(|| interfaces.first()).copied()
+            && (!candidates.is_empty() || listed_position(first).is_none())
             && let Some(first_method) = codebase.function_likes.get(&(first, *method_name))
             && has_docblock_types(first_method)
             && interfaces.iter().any(|other| {

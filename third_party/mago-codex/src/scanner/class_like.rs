@@ -383,6 +383,7 @@ where
                     let parent_name = ascii_lowercase_word(parent_name);
 
                     class_like_metadata.add_direct_parent_interface(parent_name);
+                    class_like_metadata.listed_parent_interfaces.push(parent_name);
                 }
             }
         }
@@ -396,6 +397,7 @@ where
             let interface_name = ascii_lowercase_word(interface_name);
 
             class_like_metadata.add_direct_parent_interface(interface_name);
+            class_like_metadata.listed_parent_interfaces.push(interface_name);
         }
     }
 
