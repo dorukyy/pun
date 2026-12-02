@@ -205,6 +205,7 @@ mod property_initialization_called_methods;
 mod property_phpdoc_native;
 mod property_receiver_settings;
 mod range;
+mod reassigned_dependency;
 mod receiver_invalidation;
 mod reference_array_read_values;
 mod refined_isset_keys;

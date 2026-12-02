@@ -450,6 +450,12 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for If<'arena> {
         }
 
         block_context.variables_possibly_in_scope.extend(if_scope.new_variables_possibly_in_scope);
+        let branch_assigned_variable_ids: WordSet = if_scope
+            .possibly_assigned_variable_ids
+            .iter()
+            .copied()
+            .chain(if_scope.assigned_variable_ids.iter().flatten().map(|(variable_id, _)| *variable_id))
+            .collect();
         block_context.possibly_assigned_variable_ids.extend(if_scope.possibly_assigned_variable_ids);
         block_context.assigned_variable_ids.extend(if_scope.assigned_variable_ids.unwrap_or_default());
 
@@ -528,6 +534,10 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for If<'arena> {
 
             if !new_type.eq(&existing_type) {
                 block_context.remove_descendants(context, variable_id, &existing_type, Some(&new_type));
+            } else if branch_assigned_variable_ids.contains(&variable_id) {
+                // A branch that assigned the variable back into its old type (`int|null` stays `int|null`) still
+                // breaks what the statement's entry knew about it, as PHPStan drops a conditional type on assignment
+                block_context.remove_variable_from_conflicting_clauses(context, variable_id, Some(&new_type));
             }
 
             block_context.locals.insert(variable_id, Rc::new(new_type));

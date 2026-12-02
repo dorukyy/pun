@@ -4920,3 +4920,13 @@ scopes merged into it carry only variable types. Its clauses and remembered call
 always true, where PHPStan's finally scope joins every throw point's scope and reads `bool`. When anything besides the
 try body's end enters finally, it now keeps only the clauses and remembered calls the statement's entry already had
 (shipfastlabs/pun#264). `crates/pun-analyse/tests/finally_throw_points.rs` covers it against PHPStan 2.3.5.
+
+## A branch assignment unties a variable from the statement's entry
+
+`statement/if.rs`: after an `if`, a variable that a branch assigned but whose merged type did not change (`?int`
+assigned an `int` stays `int|null`) loses the clauses the statement's entry knew about it. They were dropped only
+through `remove_descendants()` when the type changed, so `$isFallback = $isFallbackAllowed && $stored === null;
+if ($isFallback) { $stored = 60; }` still tied `$isFallback` to `$stored === null`, and after `if ($stored === null)
+{ return 0; }` `! $isFallback` was reported as always true (shipfastlabs/pun#262). PHPStan's
+`MutatingScope::assignVariable()` drops a conditional expression that depends on the assigned variable.
+`crates/pun-analyse/tests/reassigned_dependency.rs` covers it against PHPStan 2.3.5.
