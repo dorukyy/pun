@@ -1528,3 +1528,15 @@ and kept `Tag`, so `@return TagContract|Tag` read as `Tag` and a later `instance
 incoming plain object is also contained by the intersection, the intersection stays, as PHPStan's
 `TypeCombinator::union()` keeps `TagContract` (shipfastlabs/pun#237).
 `crates/pun-analyse/tests/fixtures/coverage/require-extends-unions` covers it against PHPStan 2.3.5.
+
+## The first listed interface's PHPDoc
+
+`metadata/class_like.rs` keeps the interfaces a declaration implements or extends in `listed_parent_interfaces`, in
+source order, beside the `direct_parent_interfaces` hash set, and `immediate_interface_position()` places an interface
+among the listed ones no other listed interface extends, as PHPStan's `ClassReflection::getImmediateInterfaces()`
+orders them. `populator/docblock.rs` `collect_inheritance_work()` sorts those interfaces first, and inherits the first
+one's PHPDoc even when a later interface documents the method differently: upstream sorted by depth and name and left
+the method undocumented on such a conflict, where PHPStan's `PhpDocInheritanceResolver` takes the first immediate
+interface's PHPDoc. Pun's own `inherit()` in `pun-analyse/src/rules/declared.rs` walks the interfaces in the same order
+for the override checks (shipfastlabs/pun#257). `crates/pun-analyse/tests/fixtures/first-interface-phpdoc` covers it
+against PHPStan 2.3.5.

@@ -109,6 +109,7 @@ mod filtered_named_arguments;
 mod finally_entry_observation;
 mod finite_array_literal_keys;
 mod first_class_template_defaults;
+mod first_interface_phpdoc;
 mod float_shape_keys;
 mod fluent_arguments;
 mod for_update_narrowing;
