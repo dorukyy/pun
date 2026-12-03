@@ -1540,3 +1540,11 @@ the method undocumented on such a conflict, where PHPStan's `PhpDocInheritanceRe
 interface's PHPDoc. Pun's own `inherit()` in `pun-analyse/src/rules/declared.rs` walks the interfaces in the same order
 for the override checks (shipfastlabs/pun#257). `crates/pun-analyse/tests/fixtures/first-interface-phpdoc` covers it
 against PHPStan 2.3.5.
+
+## Aliases inside nested arguments of one generic class
+
+`ttype/expander.rs` `expand_object()`: the guard against a class expanding into itself was taken for every generic
+object, so in `Box<Box<Row>>` the inner `Box` was skipped and its `Row` alias stayed unresolved, read as `mixed`. The
+guard now applies only when the expander fills in template defaults or required types, the two ways a class can
+recur into itself; written type parameters form a finite tree, and aliases inside them keep their own guard
+(shipfastlabs/pun#279). `crates/pun-analyse/tests/fixtures/nested-generic-aliases` covers it against PHPStan 2.3.5.

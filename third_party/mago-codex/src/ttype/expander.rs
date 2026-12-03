@@ -969,8 +969,18 @@ fn expand_object(object: &mut TObject, codebase: &CodebaseMetadata, options: &Ty
         return;
     }
 
-    let Some(_guard) = ObjectParamsExpansionGuard::try_new(named.name) else {
-        return;
+    // Pun: only filled-in defaults and required types can recur into the class itself; written type parameters
+    // (`Box<Box<Row>>`) are a finite tree, and their aliases have their own guard.
+    let fills_parameters = class_metadata.is_some_and(|metadata| {
+        named.type_parameters.as_ref().map_or(0, |parameters| parameters.len()) < metadata.template_types.len()
+    });
+    let _guard = if fills_parameters || has_required_intersections {
+        let Some(guard) = ObjectParamsExpansionGuard::try_new(named.name) else {
+            return;
+        };
+        Some(guard)
+    } else {
+        None
     };
 
     if has_required_intersections && let Some(class_metadata) = class_metadata {
