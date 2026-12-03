@@ -35,7 +35,7 @@ use mago_codex::ttype::{
 };
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    CompositeString, Expression, FunctionCall, Literal, PartialApplication, StringPart,
+    CompositeString, Expression, FunctionCall, Literal, PartialApplication, StringPart, Variable,
 };
 use pun_phpstan::types::Tri;
 
@@ -164,6 +164,110 @@ impl ConstantArrayMap {
                         }
                     }))
     }
+
+    /// The arrays of a call with two or more of them, each a plain positional argument.
+    fn arrays<'ast, 'arena>(
+        invocation: &InvocationInfo<'_, 'ast, 'arena>,
+    ) -> Option<Vec<&'ast Expression<'arena>>> {
+        let arguments = invocation.arguments();
+        if arguments.len() < 3
+            || arguments
+                .iter()
+                .any(|argument| argument.is_unpacked() || !argument.is_positional())
+        {
+            return None;
+        }
+        arguments[1..]
+            .iter()
+            .map(|argument| argument.value())
+            .collect()
+    }
+
+    /// Each array's iterable value type.
+    fn values(
+        context: &ProviderContext<'_, '_, '_>,
+        arrays: &[&Expression<'_>],
+    ) -> Option<Vec<TUnion>> {
+        let codebase = context.codebase();
+        arrays
+            .iter()
+            .map(|array| {
+                let array = context.get_expression_type(*array)?;
+                let values = array.types.iter().map(|atomic| match atomic {
+                    TAtomic::Array(array) => get_array_parameters(array, codebase).1,
+                    _ => get_iterable_parameters(atomic, codebase)
+                        .map_or_else(get_mixed, |(_, value)| value),
+                });
+                values.reduce(|a, b| {
+                    combine_union_types(&a, &b, codebase, CombinerOptions::default())
+                })
+            })
+            .collect()
+    }
+
+    /// `getArraySize()->getConstantScalarValues()` when it is a single size.
+    fn size(array: &TUnion) -> Option<usize> {
+        let sizes = array.types.iter().map(|atomic| match atomic {
+            TAtomic::Array(TArray::List(list)) if list.element_type.is_never() => list.known_count,
+            TAtomic::Array(TArray::Keyed(keyed)) if keyed.parameters.is_none() => keyed
+                .known_items
+                .as_ref()
+                .filter(|items| items.values().all(|(optional, _)| !optional))
+                .map(|items| items.len()),
+            _ => None,
+        });
+        let sizes: Option<Vec<usize>> = sizes.collect();
+        let sizes = sizes?;
+        let first = *sizes.first()?;
+        sizes.iter().all(|size| *size == first).then_some(first)
+    }
+
+    /// ArrayMapFunctionReturnTypeExtension with two or more arrays: a list whose values are the callback's return
+    /// for the arrays' values, or with a `null` callback a tuple of those values, each nullable unless the arrays
+    /// have one equal size or are the same variable.
+    fn multiple(
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let arrays = Self::arrays(invocation)?;
+        let callback = invocation.get_argument(0, &[b"callback"])?;
+        let values = Self::values(context, &arrays)?;
+        let value = if context.get_expression_type(callback)?.is_null() {
+            let types = (arrays.iter())
+                .map(|array| context.get_expression_type(*array))
+                .collect::<Option<Vec<_>>>()?;
+            let expected = Self::size(types[0]);
+            let same_size = (expected.is_some() && types.iter().all(|t| Self::size(t) == expected))
+                || arrays.iter().all(|array| match (array, arrays[0]) {
+                    (
+                        Expression::Variable(Variable::Direct(a)),
+                        Expression::Variable(Variable::Direct(b)),
+                    ) => a.name == b.name,
+                    _ => false,
+                });
+            let tuple = values
+                .into_iter()
+                .map(|v| if same_size { v } else { v.as_nullable() })
+                .enumerate()
+                .map(|(index, v)| (index, (false, v)))
+                .collect();
+            TUnion::from_atomic(TAtomic::Array(TArray::List(TList::from_known_elements(
+                tuple,
+            ))))
+        } else {
+            context
+                .get_callback_return_type(callback, &values)
+                .cloned()
+                .unwrap_or_else(get_mixed)
+        };
+        let mut list = TList::new(Arc::new(value));
+        list.non_empty = context
+            .get_expression_type(arrays[0])?
+            .types
+            .iter()
+            .all(|atomic| matches!(atomic, TAtomic::Array(array) if array.is_non_empty()));
+        Some(TUnion::from_atomic(TAtomic::Array(TArray::List(list))))
+    }
 }
 
 impl Provider for ConstantArrayMap {
@@ -182,6 +286,24 @@ impl FunctionReturnTypeProvider for ConstantArrayMap {
         context: &ProviderContext<'_, '_, '_>,
         invocation: &InvocationInfo<'_, 'ast, 'arena>,
     ) -> Vec<CallbackInvocation<'ast, 'arena>> {
+        if let Some(arrays) = Self::arrays(invocation) {
+            let Some(callback) = invocation.get_argument(0, &[b"callback"]) else {
+                return Vec::new();
+            };
+            if context
+                .get_expression_type(callback)
+                .is_none_or(TUnion::is_null)
+            {
+                return Vec::new();
+            }
+            return Self::values(context, &arrays)
+                .map(|arguments| CallbackInvocation {
+                    callback,
+                    arguments,
+                })
+                .into_iter()
+                .collect();
+        }
         if !Self::applies(context, invocation) {
             return Vec::new();
         }
@@ -193,6 +315,9 @@ impl FunctionReturnTypeProvider for ConstantArrayMap {
         context: &ProviderContext<'_, '_, '_>,
         invocation: &InvocationInfo<'_, '_, '_>,
     ) -> Option<TUnion> {
+        if Self::arrays(invocation).is_some() {
+            return Self::multiple(context, invocation);
+        }
         if !Self::applies(context, invocation) {
             return None;
         }
@@ -201,12 +326,15 @@ impl FunctionReturnTypeProvider for ConstantArrayMap {
             .and_then(|array| context.get_expression_type(array))
             .and_then(TUnion::get_single_array);
         // ArrayMapFunctionReturnTypeExtension: one array that is not a shape keeps its keys and its non-emptiness,
-        // its values are the callback's return type
+        // its values are the callback's return type; with a null callback the array is returned as it is
+        let callback = invocation.get_argument(0, &[b"callback"])?;
         if let Some(TArray::Keyed(keyed)) = array
             && keyed.known_items.is_none()
             && let Some((key, value)) = keyed.parameters.as_ref()
+            && !context
+                .get_expression_type(callback)
+                .is_some_and(TUnion::is_null)
         {
-            let callback = invocation.get_argument(0, &[b"callback"])?;
             let returned = context
                 .get_callback_return_type(callback, std::slice::from_ref(&**value))?
                 .clone();
