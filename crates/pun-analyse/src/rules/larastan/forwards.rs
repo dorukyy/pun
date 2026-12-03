@@ -386,12 +386,13 @@ impl ModelForwards {
             }
             let types: Vec<TAtomic> = models()
                 .map(|m| {
-                    let name = codebase
-                        .get_class_like(m.name.as_bytes())
-                        .map_or(m.name, |k| k.original_name);
+                    let k = codebase.get_class_like(m.name.as_bytes());
+                    let name = k.map_or(m.name, |k| k.original_name);
+                    // The stub's `Builder<static>` keeps `$this` late-bound, unless the class is final
+                    let late = m.is_static && !k.is_some_and(|k| k.flags.is_final());
                     TAtomic::Object(TObject::Named(builder_of(
                         codebase,
-                        &intersected(m, TNamedObject::new(name)),
+                        &intersected(m, TNamedObject::new(name).with_is_static(late)),
                     )))
                 })
                 .collect();
@@ -886,9 +887,10 @@ fn own_collection(
         if models.is_empty() || !crate::laravel::references_collection(&ty) {
             return None;
         }
-        // A model that is an intersection (`Builder<Model&Publishable>`) stays whole in its collection
+        // EloquentBuilderExtension collects the builder's whole TModel: an intersection (`Builder<Model&Publishable>`)
+        // and `static` (`static::query()`, `$this->newQuery()`)
         let intersected = model.filter(|m| {
-            matches!(m.types.as_ref(), [TAtomic::Object(TObject::Named(n))] if n.intersection_types.is_some())
+            matches!(m.types.as_ref(), [TAtomic::Object(TObject::Named(n))] if n.intersection_types.is_some() || n.is_static)
         });
         let whole = |t: TAtomic| match (t, &intersected) {
             (TAtomic::Object(TObject::Named(mut c)), Some(model)) => {

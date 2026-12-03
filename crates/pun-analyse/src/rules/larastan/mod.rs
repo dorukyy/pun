@@ -851,7 +851,16 @@ pub(crate) fn resolve_late(
         )
     }
     let arguments: Vec<TUnion> = std::iter::once(model).chain(key).collect();
-    forwards::late_builder(codebase, name.as_bytes(), &arguments).map(|t| from(&t))
+    let resolved = forwards::late_builder(codebase, name.as_bytes(), &arguments).map(|t| from(&t));
+    // determineBuilderClass($className, $modelType): `builder-of<static>` is the builder of `static`
+    match (name, args, resolved) {
+        ("builder-of", [s @ Type::Static(..)], Some(Type::Object(builder, model, n)))
+            if model.len() == 1 =>
+        {
+            Some(Type::Object(builder, vec![s.clone()], n))
+        }
+        (_, _, resolved) => resolved,
+    }
 }
 
 fn type_node(
