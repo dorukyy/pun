@@ -804,7 +804,7 @@ pub(super) fn valid_variance(a: &Type, b: &Type, declared: &str, strict: bool) -
 }
 
 /// For PHPStan's `Type::equals()`: MixedType::equals() ignores whether a `mixed` is explicit, so `array` equals
-/// `array<mixed>`.
+/// `array<mixed>`, and ObjectShapeType::equals() looks its properties up by name, so their order does not matter.
 fn implicit_mixed(t: &Type) -> Type {
     match t {
         Type::Mixed { .. } => Type::Mixed { explicit: false },
@@ -812,6 +812,14 @@ fn implicit_mixed(t: &Type) -> Type {
             explicit: false,
             excluded: Box::new(implicit_mixed(excluded)),
         },
+        Type::ObjectShape(properties) => {
+            let mut properties: Vec<_> = properties
+                .iter()
+                .map(|(name, t, optional)| (name.clone(), implicit_mixed(t), *optional))
+                .collect();
+            properties.sort_by(|a, b| a.0.cmp(&b.0));
+            Type::ObjectShape(properties)
+        }
         t => t.traverse(&implicit_mixed),
     }
 }
