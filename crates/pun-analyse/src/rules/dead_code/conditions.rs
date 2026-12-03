@@ -2315,7 +2315,9 @@ pub(in super::super) fn match_subject_types(
     let (file, program) = (run.file, run.program);
     // The subject's type is read from a copy whose arms are `default => 1`, so arm conditions don't narrow it. A
     // rewritten match yields `1` to the code after it, so one copy rewrites at most one match of each depth in
-    // each function-like body; a later match's subject still sees an earlier match's real result (#38 item 3).
+    // each function or method body; a later match's subject still sees an earlier match's real result (#38 item 3).
+    // A closure or arrow function counts with its enclosing body, since it reads that body's values through its
+    // captures and through the arrays passed to a builtin that calls it (#280).
     struct Matches {
         found: Vec<(Span, usize, usize, usize, Option<Span>)>,
         depth: usize,
@@ -2347,18 +2349,6 @@ pub(in super::super) fn match_subject_types(
             self.bodies.push(m.span());
         }
         fn walk_out_method(&mut self, _: &'ast Method<'arena>, (): &mut ()) {
-            self.bodies.pop();
-        }
-        fn walk_in_closure(&mut self, c: &'ast Closure<'arena>, (): &mut ()) {
-            self.bodies.push(c.span());
-        }
-        fn walk_out_closure(&mut self, _: &'ast Closure<'arena>, (): &mut ()) {
-            self.bodies.pop();
-        }
-        fn walk_in_arrow_function(&mut self, f: &'ast ArrowFunction<'arena>, (): &mut ()) {
-            self.bodies.push(f.span());
-        }
-        fn walk_out_arrow_function(&mut self, _: &'ast ArrowFunction<'arena>, (): &mut ()) {
             self.bodies.pop();
         }
     }
