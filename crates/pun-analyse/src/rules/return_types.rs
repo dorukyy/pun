@@ -69,6 +69,7 @@ pub(super) fn registry(
     registry.register_function_provider(super::array_column::ArrayColumn);
     registry.register_function_provider(ParseUrl);
     registry.register_function_provider(MinMax);
+    registry.register_function_provider(Pow);
     registry.register_function_provider(
         mago_analyzer::plugin::libraries::stdlib::constant::ConstantProvider,
     );
@@ -1977,6 +1978,42 @@ impl FunctionReturnTypeProvider for StrtotimeOfMixed {
             .as_ref()
             .or(function.return_type_declaration_metadata.as_ref())?;
         Some(benevolent(ret.type_union.clone()))
+    }
+}
+
+/// PowFunctionReturnTypeExtension: `pow()` is the `**` it computes rather than its stub's GMP overload. PHPStan's
+/// getPowType folds constant operands, gives `float` when an operand is a float, and otherwise the benevolent
+/// `(float|int)`, also for an exponent that Mago's `pow()` provider proves non-negative.
+struct Pow;
+
+impl Provider for Pow {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for Pow {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"pow")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let computed = mago_analyzer::plugin::libraries::stdlib::math::PowProvider
+            .get_return_type(context, invocation)?;
+        let folded = computed.types.iter().all(|atomic| match atomic {
+            TAtomic::Scalar(TScalar::Integer(integer)) => integer.get_literal_value().is_some(),
+            _ => true,
+        });
+        if folded {
+            return Some(computed);
+        }
+        Some(benevolent(crate::larastan::config::type_from_text(
+            b"float|int",
+        )?))
     }
 }
 
