@@ -44,6 +44,7 @@ mod functions;
 mod generics;
 mod hierarchy;
 mod identifiers;
+mod implode;
 mod in_array;
 mod include_file;
 mod infer;
