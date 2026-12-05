@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CoalesceArgumentOffsets;
+
+/** @phpstan-assert-if-true !=null $value */
+function filled(mixed $value): bool
+{
+    return $value !== null;
+}
+
+/** @phpstan-assert-if-true string $value */
+function isText(mixed $value): bool
+{
+    return is_string($value);
+}
+
+/**
+ * @param array{title?: string, info?: string} $content
+ */
+function title(array $content): string
+{
+    return filled($content['title'] ?? null) ? $content['title'] : '';
+}
+
+/**
+ * @param array{ssl?: array<string, mixed>} $hostname
+ */
+function sslStatus(array $hostname): ?string
+{
+    return is_string($hostname['ssl']['status'] ?? null) ? $hostname['ssl']['status'] : null;
+}
+
+/**
+ * @param array{k?: string, n?: array<string, mixed>} $a
+ * @param array{k?: int|string} $b
+ */
+function types(array $a, array $b, ?string $s): void
+{
+    if (is_string($a['k'] ?? null)) {
+        \PHPStan\dumpType($a);
+    }
+    if (filled($a['k'] ?? null)) {
+        \PHPStan\dumpType($a);
+    }
+    if (is_string($a['n']['s'] ?? null)) {
+        \PHPStan\dumpType($a);
+        \PHPStan\dumpType($a['n']['s']);
+    }
+    if (isText($b['k'] ?? null)) {
+        \PHPStan\dumpType($b);
+    }
+    \PHPStan\dumpType($b);
+    if (filled($b['k'] ?? null)) {
+        \PHPStan\dumpType($b);
+    }
+    if (isText($s ?? null)) {
+        \PHPStan\dumpType($s);
+    }
+    if (is_int($a['k'] ?? 0)) {
+        \PHPStan\dumpType($a);
+    }
+}
