@@ -2378,7 +2378,19 @@ where
                 else {
                     break;
                 };
-                specified.push((array, vec![vec![Assertion::HasNonnullEntryForKey(key)]]));
+                // only on a shape: on an `array<K, V>` the `hasOffsetValue()` this would add does not survive two such
+                // calls remembered in variables (they intersect to `never`), so that level is left as it is
+                let is_shape = artifacts.get_expression_type(access.array).is_some_and(|array_type| {
+                    !array_type.types.is_empty()
+                        && array_type.types.iter().all(|atomic| match atomic {
+                            TAtomic::Array(TArray::Keyed(keyed)) => keyed.known_items.is_some(),
+                            TAtomic::Array(TArray::List(list)) => list.known_elements.is_some(),
+                            _ => false,
+                        })
+                });
+                if is_shape {
+                    specified.push((array, vec![vec![Assertion::HasNonnullEntryForKey(key)]]));
+                }
                 fetch = access.array;
             }
         }

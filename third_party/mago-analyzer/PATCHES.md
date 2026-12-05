@@ -3809,7 +3809,9 @@ specifies `$left`. `isArray($options['multipart'] ?? null)` narrows `$options['m
 A negative assertion counts too when the right side is all it rules out: `!=null` (Larastan's `filled($a['k'] ?? null)`,
 `IsNotIdentical(null)`) or `!null`. Narrowing an offset fetch sets the offset, as setExistingOffsetValueType(): each
 constant key of the left side's fetch chain is a `HasNonnullEntryForKey` on its array, so `is_string($a['n']['s'] ??
-null)` makes `$a` have `n` and `$a['n']` have `s`. This also applies when `get_argument_for_parameter()` already
+null)` makes `$a` have `n`. Only a shape gets the key: on an `array<K, V>` the `hasOffsetValue()` it would add does not
+survive two such calls remembered in variables (`$h = is_string($a['h'] ?? null) ? ... : null;` twice, then
+`$h === null || $b === null` returning) and the array turns `never`, so that level keeps its type. This also applies when `get_argument_for_parameter()` already
 resolves the argument to the left side's id, which resolve_invocation_assertion() narrows but whose offsets it does not
 set; in that case only the offsets are added.
 

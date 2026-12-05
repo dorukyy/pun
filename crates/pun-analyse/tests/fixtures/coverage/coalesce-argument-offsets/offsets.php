@@ -45,7 +45,6 @@ function types(array $a, array $b, ?string $s): void
         \PHPStan\dumpType($a);
     }
     if (is_string($a['n']['s'] ?? null)) {
-        \PHPStan\dumpType($a);
         \PHPStan\dumpType($a['n']['s']);
     }
     if (isText($b['k'] ?? null)) {
@@ -61,4 +60,18 @@ function types(array $a, array $b, ?string $s): void
     if (is_int($a['k'] ?? 0)) {
         \PHPStan\dumpType($a);
     }
+}
+
+/**
+ * @param array<string, mixed> $idea
+ */
+function remembered(array $idea): ?string
+{
+    $heading = is_string($idea['heading'] ?? null) ? $idea['heading'] : null;
+    $body = is_string($idea['body'] ?? null) ? $idea['body'] : null;
+    if ($heading === null || $body === null) {
+        return null;
+    }
+
+    return in_array($idea['container'] ?? null, ['none', 'circle'], true) ? $idea['container'] : 'circle';
 }
