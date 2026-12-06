@@ -4930,3 +4930,17 @@ if ($isFallback) { $stored = 60; }` still tied `$isFallback` to `$stored === nul
 { return 0; }` `! $isFallback` was reported as always true (shipfastlabs/pun#262). PHPStan's
 `MutatingScope::assignVariable()` drops a conditional expression that depends on the assigned variable.
 `crates/pun-analyse/tests/reassigned_dependency.rs` covers it against PHPStan 2.3.5.
+
+## Remembered static calls
+
+`utils/expression/mod.rs` `get_remembered_static_method_call_id()` gives a `Name::method()`, `self::`, `static::` or
+`parent::` call an id, the class as written (its resolved name, or the keyword), `::`, the method and the arguments'
+part of `remembered_arguments()`, and `expression/call/static_method_call.rs` remembers the call under it when every
+method it calls is static and without side effects, as TypeSpecifier::callIsNotPure() treats a StaticCall like a
+MethodCall. A check on such a call narrowed only that expression before: `Html::to($c) !== null` left a later
+`Html::to($c)` `string|null`. A write to an argument forgets it through `remembered_call_reads()`, as for function
+calls; a call on a class-string variable keeps no id, and PHPStan does not remember it either.
+`narrow_remembered_call()` in `expression/call/mod.rs` is the narrowing by the remembered assertions that function
+calls, method calls and static calls share. `crates/pun-analyse/tests/remembered_static_calls.rs` covers it against
+PHPStan 2.3.5, and `StrictComparisonOfDifferentTypesRuleTest::testRememberedPossiblyImpureValues` at level 4 leaves
+`gaps.txt`.
