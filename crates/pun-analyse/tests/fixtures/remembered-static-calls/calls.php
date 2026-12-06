@@ -26,6 +26,11 @@ class Html
         return $character === 'a' ? '&a;' : null;
     }
 
+    public function plain(string $character): ?string
+    {
+        return $character === 'a' ? '&a;' : null;
+    }
+
     public static function reset(): void
     {
         self::$count = 0;
@@ -41,11 +46,22 @@ class Html
         if (static::to($character) !== null) {
             dumpType(static::to($character));
         }
+
+        if (Html::to($character) !== null) {
+            dumpType(self::to($character));
+        }
     }
 }
 
 final class Child extends Html
 {
+    public function instanceThroughParent(string $character): void
+    {
+        if (parent::plain($character) !== null) {
+            dumpType(parent::plain($character));
+        }
+    }
+
     public function parentCall(string $character): void
     {
         if (parent::to($character) !== null) {

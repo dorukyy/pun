@@ -16,9 +16,9 @@ use crate::context::Context;
 use crate::context::block::BlockContext;
 use crate::error::AnalysisError;
 use crate::expression::call::analyze_invocation_targets;
-use crate::expression::call::narrow_remembered_call;
 use crate::expression::call::method_call::analyze_undocumented_method_return_type;
 use crate::expression::call::method_call::prepare_unresolved_method_targets;
+use crate::expression::call::narrow_remembered_call;
 use crate::expression::call::record_external_method_call;
 use crate::expression::call::record_external_method_call_targets;
 use crate::invocation::Invocation;
@@ -174,14 +174,14 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for StaticMethodCall<'arena> {
         }
 
         let has_resolved_methods = !invocation_targets.is_empty();
-        // TypeSpecifier::callIsNotPure(): a call of static methods without side effects keeps the type an earlier
-        // condition on the same call narrowed, as a function's does (FuncCallHandler); an unknown method does not
+        // TypeSpecifier::callIsNotPure(): a static call (`parent::method()` of an instance method too) of methods
+        // without side effects keeps the type an earlier condition on the same call narrowed, as a function's does
+        // (FuncCallHandler); an unknown method does not
         let remembered_id = (has_resolved_methods
             && method_resolution.undocumented_methods.is_empty()
             && invocation_targets.iter().all(|target| {
                 matches!(target, InvocationTarget::FunctionLike { metadata, method_context: Some(_), .. }
-                    if metadata.method_metadata.as_ref().is_some_and(|method| method.is_static)
-                        && !metadata.flags.suspends_fiber())
+                    if !metadata.flags.suspends_fiber())
                     && !method_has_side_effects(context, target)
             }))
         .then(|| get_remembered_static_method_call_id(self, context.resolved_names))

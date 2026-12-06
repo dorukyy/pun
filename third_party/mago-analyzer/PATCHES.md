@@ -4944,8 +4944,8 @@ if ($isFallback) { $stored = 60; }` still tied `$isFallback` to `$stored === nul
 `utils/expression/mod.rs` `get_remembered_static_method_call_id()` gives a `Name::method()`, `self::`, `static::` or
 `parent::` call an id, the class as written (its resolved name, or the keyword), `::`, the method and the arguments'
 part of `remembered_arguments()`, and `expression/call/static_method_call.rs` remembers the call under it when every
-method it calls is static and without side effects, as TypeSpecifier::callIsNotPure() treats a StaticCall like a
-MethodCall. A check on such a call narrowed only that expression before: `Html::to($c) !== null` left a later
+method it calls is without side effects, as TypeSpecifier::callIsNotPure() treats a StaticCall like a MethodCall, an
+instance method's `parent::method()` too. A check on such a call narrowed only that expression before: `Html::to($c) !== null` left a later
 `Html::to($c)` `string|null`. A write to an argument forgets it through `remembered_call_reads()`, as for function
 calls; a call on a class-string variable keeps no id, and PHPStan does not remember it either.
 `narrow_remembered_call()` in `expression/call/mod.rs` is the narrowing by the remembered assertions that function
