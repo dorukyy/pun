@@ -4952,3 +4952,13 @@ calls; a call on a class-string variable keeps no id, and PHPStan does not remem
 calls, method calls and static calls share. `crates/pun-analyse/tests/remembered_static_calls.rs` covers it against
 PHPStan 2.3.5, and `StrictComparisonOfDifferentTypesRuleTest::testRememberedPossiblyImpureValues` at level 4 leaves
 `gaps.txt`.
+
+## Benevolent template bounds
+
+`invocation/template_inference.rs` `infer_templates_from_input_and_container_types()` builds the bound of a bare
+template from the input's members that no member of the container absorbed, with `TUnion::from_vec()`, which drops
+the benevolent flags. PHPStan's `TemplateTypeTrait::inferTemplateTypes()` binds the template to the received type
+itself, so the bound keeps both ignore flags when the input is benevolent and every member is left: `max(0, $a + $b)`
+with mixed operands is `(array|float|int)`, which passes to an `int` parameter, where it was `array|float|int`. A bound
+of only some members stays a plain union, as PHPStan's filtered `TypeCombinator::union()` is.
+`crates/pun-analyse/tests/benevolent_template_bounds.rs` covers it against PHPStan 2.3.5.
