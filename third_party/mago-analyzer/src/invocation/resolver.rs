@@ -616,7 +616,41 @@ fn resolve_derived<'ctx, 'arena, A>(
                 intersection.get_intersection_types_mut(),
             );
         }
+        TDerived::IterableUnion(iterable_union) => {
+            for member in iterable_union.get_members_mut() {
+                *member = resolve_union(context, invocation, template_result, parameters, member.clone());
+            }
+            *iterable_union.get_value_type_mut() = resolve_union(
+                context,
+                invocation,
+                template_result,
+                parameters,
+                iterable_union.get_value_type().clone(),
+            );
+        }
     }
+}
+
+fn mentions_static(union: &TUnion) -> bool {
+    union.types.iter().any(|atomic| matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.is_static))
+}
+
+fn has_exact_static_class<A>(context: &Context<'_, '_, A>, invocation: &Invocation<'_, '_, '_>) -> bool
+where
+    A: Arena,
+{
+    let Some(method_context) = invocation.target.get_method_context() else {
+        return true;
+    };
+
+    let class_name = match &method_context.class_type {
+        StaticClassType::Exact(_) | StaticClassType::Object(TObject::Enum(_)) => return true,
+        StaticClassType::Object(TObject::Named(named)) if !named.is_static => named.name,
+        StaticClassType::Name(name) => *name,
+        _ => return false,
+    };
+
+    context.codebase.get_class_like_by_name(class_name).is_some_and(|metadata| metadata.flags.is_final())
 }
 
 fn resolve_conditional<'ctx, 'arena, A>(
@@ -629,12 +663,20 @@ fn resolve_conditional<'ctx, 'arena, A>(
 where
     A: Arena,
 {
+    let target_is_late_static = mentions_static(&conditional.target)
+        && !mentions_static(&conditional.subject)
+        && !has_exact_static_class(context, invocation);
+
     let subject = resolve_union(context, invocation, template_result, parameters, (*conditional.subject).clone());
     let target = resolve_union(context, invocation, template_result, parameters, (*conditional.target).clone());
     let then_type = resolve_union(context, invocation, template_result, parameters, (*conditional.then).clone());
     let otherwise_type =
         resolve_union(context, invocation, template_result, parameters, (*conditional.otherwise).clone());
     let negated = conditional.negated;
+
+    if target_is_late_static {
+        return TUnion::from_vec(then_type.types.iter().chain(otherwise_type.types.iter()).cloned().collect());
+    }
 
     let subject = inferred_type_replacer::replace(&subject, template_result, context.codebase);
     let target = inferred_type_replacer::replace(&target, template_result, context.codebase);
@@ -669,7 +711,12 @@ where
         );
 
         let target_int_or_float = if target.is_single() { target.effective_int_or_float() } else { None };
+        let target_is_null = target.is_null();
         let are_parts_disjoint = subject.types.iter().all(|subject_part| {
+            if target_is_null && matches!(subject_part, TAtomic::Mixed(mixed) if mixed.is_non_null()) {
+                return true;
+            }
+
             let subject_part = TUnion::from_atomic(subject_part.clone());
 
             matches!(

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use mago_analyzer::plugin::context::{InvocationInfo, ProviderContext};
 use mago_analyzer::plugin::provider::function::{
     CallbackInvocation, FunctionReturnTypeProvider, FunctionTarget,
@@ -52,6 +54,27 @@ const PASSTHRU: &[&str] = &[
     "dumprawsql",
     "ddrawsql",
 ];
+
+/// BuilderHelper::VERSIONED_PASSTHRU: methods Laravel added to the Eloquent builder's `$passthru` later, with the first
+/// Laravel version that has them.
+const VERSIONED_PASSTHRU: &[(&str, &str)] = &[
+    ("getcountforpagination", "12.15.0"),
+    ("insertorignorereturning", "13.30.1"),
+];
+
+/// BuilderHelper::getPassthru(): the versioned methods join the list when the project's Laravel has them.
+pub(crate) fn passthru(laravel: Option<&str>) -> Vec<&'static str> {
+    let mut passthru = PASSTHRU.to_vec();
+    if let Some(laravel) = laravel {
+        passthru.extend(
+            VERSIONED_PASSTHRU
+                .iter()
+                .filter(|(_, since)| crate::larastan::stubs::compare(laravel, since).is_ge())
+                .map(|(method, _)| *method),
+        );
+    }
+    passthru
+}
 
 static META: ProviderMeta =
     ProviderMeta::new("pun-larastan", "pun-larastan", "Larastan's call forwarding");
@@ -111,7 +134,7 @@ impl FunctionReturnTypeProvider for Tap {
     }
 }
 
-pub(crate) struct ModelForwards(pub(crate) Vec<u8>);
+pub(crate) struct ModelForwards(pub(crate) Vec<u8>, pub(crate) Arc<Vec<&'static str>>);
 
 impl Provider for ModelForwards {
     fn meta() -> &'static ProviderMeta {
@@ -159,7 +182,7 @@ impl MethodReturnTypeProvider for ModelForwards {
         ) else {
             return Vec::new();
         };
-        callbacks(codebase, function, &templates, invocation, Some(&this))
+        callbacks(context, function, &templates, invocation, Some(&this))
     }
 
     fn get_return_type(
@@ -180,7 +203,7 @@ impl MethodReturnTypeProvider for ModelForwards {
                 StaticClassType::Exact(name) | StaticClassType::Name(name) => *name,
                 _ => return None,
             };
-            return model_forward(context, model.as_bytes(), method, invocation);
+            return model_forward(context, &self.1, model.as_bytes(), method, invocation);
         }
         if let Some(receiver) = with_method_class(codebase, class, method) {
             return Some(TUnion::from_atomic(TAtomic::Object(TObject::Named(
@@ -200,7 +223,7 @@ impl MethodReturnTypeProvider for ModelForwards {
                 }
                 _ => return None,
             };
-            if is_passthru(method) {
+            if is_passthru(&self.1, method) {
                 return method_type(
                     codebase,
                     QUERY_BUILDER,
@@ -215,7 +238,7 @@ impl MethodReturnTypeProvider for ModelForwards {
             matches!(&t.class_type, StaticClassType::Object(TObject::Named(n)) if n.name.as_bytes().eq_ignore_ascii_case(PROXY))
         });
         if class.eq_ignore_ascii_case(PROXY) || on_proxy {
-            return higher_order_proxy(context, method, invocation);
+            return higher_order_proxy(context, &self.1, method, invocation);
         }
         if let Some(target) = invocation.inner().target.get_method_context()
             && let StaticClassType::Object(TObject::Named(n)) = &target.class_type
@@ -226,8 +249,11 @@ impl MethodReturnTypeProvider for ModelForwards {
                 _ => Some(mago_codex::ttype::get_mixed()),
             };
         }
+        if let Some(ty) = storage_method(context, class, method, invocation) {
+            return Some(ty);
+        }
         if !codebase.method_exists(class, method)
-            && let Some(ty) = forward_builder_or_relation(context, method, invocation)
+            && let Some(ty) = forward_builder_or_relation(context, &self.1, method, invocation)
                 .or_else(|| facade_mixin(context, class, method, invocation, 0))
         {
             return Some(ty);
@@ -252,7 +278,7 @@ impl MethodReturnTypeProvider for ModelForwards {
         {
             return None;
         }
-        model_forward(context, class, method, invocation)
+        model_forward(context, &self.1, class, method, invocation)
     }
 }
 
@@ -276,7 +302,7 @@ impl ModelForwards {
                 | "newquerywithoutscope"
                 | "newqueryforrestoration"
         );
-        let objects: Vec<TNamedObject> = match &target.class_type {
+        let mut objects: Vec<TNamedObject> = match &target.class_type {
             StaticClassType::Object(TObject::Named(n)) => std::iter::once(n.clone())
                 .chain(
                     n.intersection_types
@@ -295,10 +321,63 @@ impl ModelForwards {
             StaticClassType::Exact(n) | StaticClassType::Name(n) => vec![TNamedObject::new(*n)],
             _ => return None,
         };
+        // A `@phpstan-require-extends Model` interface's expansion appends `model` and every interface Model implements,
+        // once per expansion: each member is read once, and one that another member is or inherits is dropped, so
+        // `Labelled&model&arrayable&model&...` is `Labelled&Model`
+        let lower = |o: &TNamedObject| mago_word::ascii_lowercase_word(o.name.as_bytes());
+        let mut seen = Vec::new();
+        objects.retain(|o| {
+            let name = lower(o);
+            !seen.contains(&name) && {
+                seen.push(name);
+                true
+            }
+        });
+        let implied: Vec<mago_word::Word> = (objects.iter().map(lower))
+            .filter(|name| {
+                objects.iter().any(|other| {
+                    lower(other) != *name
+                        && (codebase.get_class_like(other.name.as_bytes())).is_some_and(|k| {
+                            k.all_parent_classes.contains(name)
+                                || k.all_parent_interfaces.contains(name)
+                        })
+                })
+            })
+            .collect();
+        objects.retain(|o| !implied.contains(&lower(o)));
+        // The model is the class of the intersection; an interface counts only through `@phpstan-require-extends` when
+        // no class does
+        let is_model = |o: &TNamedObject| codebase.is_instance_of(o.name.as_bytes(), MODEL);
+        let has_class = objects.iter().any(|o| {
+            is_model(o)
+                && codebase
+                    .get_class_like(o.name.as_bytes())
+                    .is_some_and(|k| k.kind.is_class())
+        });
         let models = || {
-            objects
-                .iter()
-                .filter(|o| codebase.is_instance_of(o.name.as_bytes(), MODEL))
+            objects.iter().filter(move |o| {
+                is_model(o)
+                    && (!has_class
+                        || codebase
+                            .get_class_like(o.name.as_bytes())
+                            .is_some_and(|k| k.kind.is_class()))
+            })
+        };
+        // The builder's model keeps the rest of the receiver's intersection: `$model::query()` on `Model&Publishable`
+        // is `Builder<Model&Publishable>`
+        let intersected = |m: &TNamedObject, model: TNamedObject| {
+            let rest: Vec<TAtomic> = (objects.iter())
+                .filter(|o| o.name != m.name)
+                .map(|o| TAtomic::Object(TObject::Named(o.clone())))
+                .collect();
+            if rest.is_empty() {
+                model
+            } else {
+                TNamedObject {
+                    intersection_types: Some(Box::new(rest)),
+                    ..model
+                }
+            }
         };
         let static_class = self.static_class(invocation, method);
         if static_class.is_none() {
@@ -307,12 +386,13 @@ impl ModelForwards {
             }
             let types: Vec<TAtomic> = models()
                 .map(|m| {
-                    let name = codebase
-                        .get_class_like(m.name.as_bytes())
-                        .map_or(m.name, |k| k.original_name);
+                    let k = codebase.get_class_like(m.name.as_bytes());
+                    let name = k.map_or(m.name, |k| k.original_name);
+                    // The stub's `Builder<static>` keeps `$this` late-bound, unless the class is final
+                    let late = m.is_static && !k.is_some_and(|k| k.flags.is_final());
                     TAtomic::Object(TObject::Named(builder_of(
                         codebase,
-                        &TNamedObject::new(name),
+                        &intersected(m, TNamedObject::new(name).with_is_static(late)),
                     )))
                 })
                 .collect();
@@ -366,6 +446,11 @@ impl ModelForwards {
                 } else {
                     TNamedObject::new(name)
                 };
+                let model = if is_parent {
+                    model
+                } else {
+                    intersected(m, model)
+                };
                 TAtomic::Object(TObject::Named(builder_of(codebase, &model)))
             })
             .collect();
@@ -397,8 +482,8 @@ impl ModelForwards {
     }
 }
 
-fn is_passthru(method: &[u8]) -> bool {
-    PASSTHRU.contains(
+fn is_passthru(passthru: &[&str], method: &[u8]) -> bool {
+    passthru.contains(
         &String::from_utf8_lossy(method)
             .to_ascii_lowercase()
             .as_str(),
@@ -514,6 +599,7 @@ fn object_classes(ty: &TUnion) -> Vec<mago_word::Word> {
 
 fn model_forward(
     context: &ProviderContext<'_, '_, '_>,
+    passthru: &[&str],
     class: &[u8],
     method: &[u8],
     invocation: &InvocationInfo<'_, '_, '_>,
@@ -523,7 +609,7 @@ fn model_forward(
     let builder = builder_of(codebase, &model);
     let name = builder.name;
     if !codebase.method_exists(name.as_bytes(), method) {
-        return builder_forward(context, &builder, method, invocation);
+        return builder_forward(context, passthru, &builder, method, invocation);
     }
     let ty = method_type(
         codebase,
@@ -550,6 +636,7 @@ fn model_forward(
 
 fn builder_forward(
     context: &ProviderContext<'_, '_, '_>,
+    passthru: &[&str],
     builder: &TNamedObject,
     method: &[u8],
     invocation: &InvocationInfo<'_, '_, '_>,
@@ -585,7 +672,7 @@ fn builder_forward(
         || codebase.method_exists(QUERY_BUILDER, method)
         || name.starts_with("where");
     if found {
-        if is_passthru(method) && codebase.method_exists(QUERY_BUILDER, method) {
+        if is_passthru(passthru, method) && codebase.method_exists(QUERY_BUILDER, method) {
             let query = TNamedObject::new(codebase.get_class_like(QUERY_BUILDER)?.original_name);
             return method_type(
                 codebase,
@@ -626,6 +713,7 @@ fn builder_forward(
 
 fn forward_builder_or_relation(
     context: &ProviderContext<'_, '_, '_>,
+    passthru: &[&str],
     method: &[u8],
     invocation: &InvocationInfo<'_, '_, '_>,
 ) -> Option<TUnion> {
@@ -639,7 +727,7 @@ fn forward_builder_or_relation(
         r.eq_ignore_ascii_case(parent) || codebase.is_instance_of(r, parent)
     };
     if is(BUILDER) {
-        return builder_forward(context, receiver, method, invocation);
+        return builder_forward(context, passthru, receiver, method, invocation);
     }
     if !is(RELATION) {
         return None;
@@ -669,7 +757,7 @@ fn forward_builder_or_relation(
         )
     } else {
         (
-            builder_forward(context, &builder, method, invocation)?,
+            builder_forward(context, passthru, &builder, method, invocation)?,
             false,
         )
     };
@@ -793,17 +881,36 @@ fn own_collection(
             || codebase.is_instance_of(receiver_class, parent)
     };
     if is(BUILDER) && codebase.method_exists(BUILDER, method) {
-        let models = models(template(BUILDER, "TModel"));
+        let model = template(BUILDER, "TModel");
+        let models = models(model.clone());
         let ty = returned()?;
         if models.is_empty() || !crate::laravel::references_collection(&ty) {
             return None;
         }
+        // EloquentBuilderExtension collects the builder's whole TModel: an intersection (`Builder<Model&Publishable>`)
+        // and `static` (`static::query()`, `$this->newQuery()`)
+        let intersected = model.filter(|m| {
+            matches!(m.types.as_ref(), [TAtomic::Object(TObject::Named(n))] if n.intersection_types.is_some() || n.is_static)
+        });
+        let whole = |t: TAtomic| match (t, &intersected) {
+            (TAtomic::Object(TObject::Named(mut c)), Some(model)) => {
+                if let Some(value) = c.type_parameters.as_mut().and_then(|p| p.last_mut())
+                    && matches!(value.types.as_ref(), [TAtomic::Object(TObject::Named(v))] if v.name.as_bytes().eq_ignore_ascii_case(models[0].as_bytes()))
+                {
+                    *value = model.clone();
+                }
+                TAtomic::Object(TObject::Named(c))
+            }
+            (t, _) => t,
+        };
         if name.starts_with("find") {
-            return Some(crate::laravel::replace_collections(codebase, &ty));
+            let ty = crate::laravel::replace_collections(codebase, &ty);
+            return Some(TUnion::from_vec(
+                ty.types.iter().cloned().map(whole).collect(),
+            ));
         }
-        return Some(TUnion::from_atomic(crate::laravel::collection_class(
-            codebase,
-            models[0].as_bytes(),
+        return Some(TUnion::from_atomic(whole(
+            crate::laravel::collection_class(codebase, models[0].as_bytes()),
         )));
     }
     if is(RELATION) {
@@ -826,16 +933,30 @@ fn own_collection(
         if ty.types.iter().any(|t| matches!(t, TAtomic::Object(TObject::Named(n)) if n.name.as_bytes().eq_ignore_ascii_case(BUILDER))) {
             return None;
         }
-        return Some(TUnion::from_atomic(crate::laravel::collection_class(
-            codebase,
-            receiver_class,
-        )));
+        let collection = crate::laravel::collection_class(codebase, receiver_class);
+        // `$class::all()` on `class-string<Model&Publishable>` collects `Model&Publishable`
+        let collection = match collection {
+            TAtomic::Object(TObject::Named(mut c)) if receiver.intersection_types.is_some() => {
+                if let Some(value) = c.type_parameters.as_mut().and_then(|p| p.last_mut()) {
+                    let whole = TNamedObject {
+                        is_static: false,
+                        is_this: false,
+                        ..receiver.clone()
+                    };
+                    *value = TUnion::from_atomic(TAtomic::Object(TObject::Named(whole)));
+                }
+                TAtomic::Object(TObject::Named(c))
+            }
+            c => c,
+        };
+        return Some(TUnion::from_atomic(collection));
     }
     None
 }
 
 fn higher_order_proxy(
     context: &ProviderContext<'_, '_, '_>,
+    passthru: &[&str],
     method: &[u8],
     invocation: &InvocationInfo<'_, '_, '_>,
 ) -> Option<TUnion> {
@@ -859,7 +980,7 @@ fn higher_order_proxy(
     let forwarded = if codebase.method_exists(class, method) {
         None
     } else if codebase.is_instance_of(class, MODEL) {
-        Some(model_forward(context, class, method, invocation)?)
+        Some(model_forward(context, passthru, class, method, invocation)?)
     } else {
         return None;
     };
@@ -875,6 +996,50 @@ fn higher_order_proxy(
         })
     };
     crate::laravel::proxy_result(codebase, &name, value, returned, collection)
+}
+
+/// StorageMethodsClassReflectionExtension runs before the Storage facade's `@method` tags: a method of the filesystem
+/// manager, then of the filesystem adapter, that a call from outside may use is the facade's method (`Storage::files()`
+/// is the adapter's `array<string>`, not the tag's `array`).
+fn storage_method(
+    context: &ProviderContext<'_, '_, '_>,
+    class: &[u8],
+    method: &[u8],
+    invocation: &InvocationInfo<'_, '_, '_>,
+) -> Option<TUnion> {
+    // StorageDynamicStaticMethodReturnTypeExtension types `disk()`, `drive()` and `cloud()` as the adapter
+    // (`AppMethods`), over the manager's `Filesystem` contract
+    if !class.eq_ignore_ascii_case(b"Illuminate\\Support\\Facades\\Storage")
+        || [&b"disk"[..], b"drive", b"cloud"]
+            .iter()
+            .any(|name| method.eq_ignore_ascii_case(name))
+    {
+        return None;
+    }
+    let codebase = context.codebase();
+    [
+        &b"Illuminate\\Filesystem\\FilesystemManager"[..],
+        b"Illuminate\\Filesystem\\FilesystemAdapter",
+    ]
+    .into_iter()
+    .find_map(|root| {
+        let found = codebase.get_declaring_method(root, method)?;
+        if !found
+            .method_metadata
+            .as_ref()
+            .is_some_and(|m| m.visibility.is_public())
+        {
+            return None;
+        }
+        let root = TNamedObject::new(codebase.get_class_like(root)?.original_name);
+        method_type(
+            codebase,
+            root.name.as_bytes(),
+            &root,
+            method,
+            Some((context, invocation)),
+        )
+    })
 }
 
 fn facade_mixin(
@@ -1115,7 +1280,7 @@ fn object_templates(
 }
 
 fn callbacks<'ast, 'arena>(
-    codebase: &CodebaseMetadata,
+    context: &ProviderContext<'_, '_, '_>,
     function: &mago_codex::metadata::function_like::FunctionLikeMetadata,
     templates: &TemplateResult,
     invocation: &InvocationInfo<'_, 'ast, 'arena>,
@@ -1143,6 +1308,7 @@ fn callbacks<'ast, 'arena>(
                 .unwrap_or(name.as_bytes());
             invocation.get_argument(i, &[name])
         };
+    let codebase = context.codebase();
     let mut templates = templates.clone();
     for (i, parameter) in function.parameters.iter().enumerate() {
         if let Some(literal) = argument_of(i, parameter).and_then(literal_string)
@@ -1176,6 +1342,11 @@ fn callbacks<'ast, 'arena>(
                         .get_type_signature()
                         .cloned()
                         .unwrap_or_else(mago_codex::ttype::get_mixed);
+                    if let Some(resolved) =
+                        parameter_conditional(context, function, invocation, &declared)
+                    {
+                        declared = resolved;
+                    }
                     if let Some(options) = &this {
                         expand_union(codebase, &mut declared, options);
                     }
@@ -1254,6 +1425,70 @@ fn callbacks<'ast, 'arena>(
     out
 }
 
+/// ConditionalTypeForParameter::resolve() on a callback parameter typed `($param is T ? A : B)`, with the type of the
+/// call's argument for `$param`: `A` when `T` is its supertype, `B` when it is not, else (a maybe) `None`, which leaves
+/// both branches.
+fn parameter_conditional(
+    context: &ProviderContext<'_, '_, '_>,
+    function: &mago_codex::metadata::function_like::FunctionLikeMetadata,
+    invocation: &InvocationInfo<'_, '_, '_>,
+    declared: &TUnion,
+) -> Option<TUnion> {
+    let [TAtomic::Conditional(conditional)] = declared.types.as_ref() else {
+        return None;
+    };
+    let [TAtomic::Variable(variable)] = conditional.subject.types.as_ref() else {
+        return None;
+    };
+    let (i, parameter) =
+        (function.parameters.iter().enumerate()).find(|(_, p)| p.get_name().0 == *variable)?;
+    let name = variable.as_bytes();
+    let argument = invocation.get_argument(i, &[name.strip_prefix(b"$").unwrap_or(name)]);
+    // A forwarded method's callbacks are asked for before its arguments are analysed: a literal string is read off
+    let argument = match argument {
+        Some(a) => context.get_expression_type(a).cloned().or_else(|| {
+            let mago_syntax::cst::Expression::Literal(mago_syntax::cst::Literal::String(s)) =
+                a.unparenthesized()
+            else {
+                return None;
+            };
+            Some(mago_codex::ttype::get_literal_string(mago_word::word(
+                s.value?,
+            )))
+        })?,
+        None => parameter.get_default_type()?.type_union.clone(),
+    };
+    let codebase = context.codebase();
+    let target = &conditional.target;
+    let (then, otherwise) = if conditional.negated {
+        (&conditional.otherwise, &conditional.then)
+    } else {
+        (&conditional.then, &conditional.otherwise)
+    };
+    let mut result = ComparisonResult::new();
+    if union_comparator::is_contained_by(
+        codebase,
+        &argument,
+        target,
+        false,
+        false,
+        false,
+        &mut result,
+    ) {
+        return Some((**then).clone());
+    }
+    let disjoint = argument.types.iter().all(|a| {
+        !union_comparator::can_expression_types_be_identical(
+            codebase,
+            &TUnion::from_atomic(a.clone()),
+            target,
+            false,
+            false,
+        )
+    });
+    disjoint.then(|| (**otherwise).clone())
+}
+
 fn infer_method_templates(
     codebase: &CodebaseMetadata,
     function: &mago_codex::metadata::function_like::FunctionLikeMetadata,
@@ -1308,7 +1543,7 @@ fn infer_method_templates(
                 continue;
             };
             let priced = invocation.get_argument(i, &[name]).and_then(|callback| {
-                let arguments = callbacks(codebase, function, templates, invocation, None)
+                let arguments = callbacks(context, function, templates, invocation, None)
                     .into_iter()
                     .find(|c| std::ptr::eq(c.callback, callback))?
                     .arguments;

@@ -65,7 +65,7 @@ fn remove_matches_composer() {
     let (out, err, code) = pun(&d, &["install"]);
     assert_eq!(code, Some(0), "{out}{err}");
     assert!(d.join("vendor/acme/tools").exists());
-    let (out, err, code) = pun(&d, &["remove", "acme/tools", "acme/absent"]);
+    let (out, err, code) = pun(&d, &["remove", "acme/tools", "acme/absent", "--dev"]);
     assert_eq!(code, Some(0), "{out}{err}");
     assert!(
         err.contains(" ! acme/absent is not required, so there is nothing to remove\n")
@@ -445,7 +445,7 @@ fn require_and_remove_on_branches() {
     assert!(
         err.contains("Your configuration does not allow connections to http://127.0.0.1:9/h.zip")
             && err.contains(
-                "The install failed, so composer.json and composer.lock are back as they were\n"
+                "The install failed, so composer.json and composer.lock are back as they were; vendor/ may be partly updated, so run `pun install` to match it to composer.lock again\n"
             ),
         "{err}"
     );

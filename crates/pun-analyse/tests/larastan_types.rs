@@ -35,7 +35,9 @@
 //! returning the relation, a stored closure sent to a union, a macro over an `@method` tag) has the config and
 //! PHPStan run of PunDynamicStaticCallsTest. Type/PunFacadeStaticMethodsTest.json (`staticMethod.notFound` on a
 //! method that neither a facade's `@method` tags nor its root declare) has errors from PHPStan 2.3.7 with Larastan
-//! 3.15.0 at level 8 in a Laravel 13 app. Type/PunGenericScopeClosuresTest.json (closures sent to `where()` and
+//! 3.15.0 at level 8 in a Laravel 13 app. Type/PunModelStaticMethodsTest.json (`staticMethod.notFound` on a model's
+//! static call that its builder, custom builder and scopes don't declare, though Model has `__callStatic`) has errors
+//! from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.45.0 app. Type/PunGenericScopeClosuresTest.json (closures sent to `where()` and
 //! `whereHas()` in scopes generic in their model, where `builder-of<TModel, 'rel'>` holds a template) has errors from
 //! PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app. Type/PunObjectShapesTest.json (classes passed
 //! to an `object{...}` shape and a template bound to one: `@property` tags only with `__get`, Larastan's model
@@ -51,21 +53,137 @@
 //! Type/PunPaginatorThroughTest.json (`through()` on the paginators, whose `@return $this` reads its
 //! `@phpstan-this-out`) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
 //! Laravel 13 app.
+//! Type/PunRequestValidateMacroTest.json (`Request::validate()`, a macro FoundationServiceProvider registers that
+//! the class also declares with `@method array validate()`: the macro's untyped closure wins, so the call is `mixed`)
+//! has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app.
 //! Type/PunAuthContractsTest.json (methods on the Authenticatable, CanResetPassword and Authorizable contracts found
 //! on the auth model, as AuthsMethodsExtension finds them) has its assertions and errors from PHPStan 2.3.7 with
 //! Larastan 3.15.0 at level 8 in a Laravel 13 app whose first auth model also extends `Illuminate\Foundation\Auth\User`.
 //! Type/PunUntypedFactoriesTest.json (`Model::factory()` of a model whose untyped `newFactory()` and unbound
 //! HasFactory name no concrete factory, which ModelFactoryDynamicStaticMethodReturnTypeExtension types as an
 //! ErrorType) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app.
+//! Type/PunAbstractNewFactoriesTest.json (`Model::factory()` of a model whose `newFactory()` returns the abstract
+//! `Factory<Model>`, so the factory comes from the bound `@use HasFactory<PostFactory>`) has its assertions from PHPStan
+//! 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app.
+//! Type/PunInheritedFactoriesTest.json (`Model::factory()` of a model that inherits HasFactory, which takes the factory of
+//! its own conventional name before the parent's bound one) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0
+//! at level 8 in a Laravel 13 app, with each class in its own autoloaded file.
 //! Type/PunTableAttributeTest.json (Laravel 13's `#[Table]` naming a model's table, named or positional, inherited by a
 //! subclass, and a declared `$table` winning over it) has its assertions and errors from PHPStan 2.3.7 with Larastan
 //! 3.15.0 at level 8 in a Laravel 13 app with a `users` table.
 //! Type/PunPackageViewsTest.json (`namespace::view` names a provider registers with `loadViewsFrom()`, here
 //! root/vendor/orchestra/testbench-core/laravel/app/Providers/PunViewsServiceProvider.php) has its errors from PHPStan
 //! 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app whose registered provider loads the same views.
+//! Type/PunViewNamespacesTest.json (view namespaces a discovered package's provider adds from a config array, as
+//! Livewire does with `component_namespaces`: root/vendor/pun/vendor-view-namespaces, its package config and the
+//! skeleton's published `config/punpublished.php` replacing one of them) has its errors from PHPStan 2.4.0 with
+//! Larastan 3.16.0 at level 8 in a Laravel 13.46.0 app with the same package, config and views.
+//! Type/PunTestbenchViewsTest.json (views of a provider that root/testbench.yaml lists, beside one it doesn't, both in
+//! root/tests/application/app/Providers) has its errors from PHPStan 2.4.0 with Larastan 3.16.0 and Testbench 11 at
+//! level 6 in a package analysed from its own root with the same providers and views.
 //! Type/PunVendorMixinsTest.json (a mixin a discovered package's provider registers, its class found through the
 //! package's PSR-4 autoload: root/vendor/pun/vendor-mixins, listed in root/vendor/composer/installed.json) has its
 //! assertion from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app with the same package installed.
+//! Type/PunBenevolentTranslationsTest.json (`__()` and `trans_choice()` joined with other values in a ternary, `match`
+//! and `.=`, a union that stays benevolent when every member comes from a benevolent input) has its assertions and
+//! errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app.
+//! Type/PunConfigFacadeGetTest.json (`checkConfigTypes` types `config()` and a repository's `get()` from the config
+//! file, while the `Config::get()` facade call stays `mixed`) has its assertions and errors from PHPStan 2.3.7 with
+//! Larastan 3.15.0 at level 8 in a Laravel 13 app with the same `config/test.php`.
+//! Type/PunCollectionFilterChecksTest.json (`filter()` and `reject()` with an `is_scalar()` or `is_array()` callback)
+//! has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunPassthruVersionsTest.json (`insertOrIgnoreReturning()`, which BuilderHelper's versioned passthru forwards to
+//! the query builder from Laravel 13.30.1) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
+//! Laravel 13.44.1 app.
+//! Type/PunReturnedMacrosTest.json (Route macros whose closure a method returns, registered by a class the package
+//! provider of root/vendor/pun/vendor-route-macros instantiates) has its assertions from PHPStan 2.3.7 with Larastan
+//! 3.15.0 at level 8 in a Laravel 13.44.1 app with the same package installed.
+//! Type/PunContainerBindingsTest.json (`resolve()` and `app()` of a string the framework's providers bind to a closure
+//! returning one `new` instance, such as `db.transactions`) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0
+//! at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRelationNarrowingTest.json (a relation property without a `@property` tag narrowed by `instanceof` and
+//! `!== null`) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13 app.
+//! Type/PunMixinModelPropertiesTest.json (a relation and its `_count` read through a resource's `@mixin` model) has its
+//! assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunCovariantBuildersTest.json (`with()` and `whereHas()` on a `Builder<covariant Model>`, whose `relation-of` and
+//! `builder-of` read the projection's model) has its errors, none, from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
+//! Laravel 13.44.1 app.
+//! Type/PunStorageFacadeReturnsTest.json (Storage facade calls typed by the filesystem adapter's method, which
+//! StorageMethodsClassReflectionExtension finds before the facade's `@method` tag, and `disk()`, `drive()` and `cloud()`
+//! the adapter that StorageDynamicStaticMethodReturnTypeExtension returns) has its assertions from PHPStan
+//! 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunStorageFacadeCallablesTest.json (`Storage::get(...)`, the facade's `@method` tag because the filesystem
+//! manager's `get()` is protected) has its assertion from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel
+//! 13.44.1 app.
+//! Type/PunInheritedCastsTest.json (`$casts` redeclared below a base model that doesn't, typed by Larastan's Model stub
+//! and not HasAttributes' `@var array`) has its errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel
+//! 13.44.1 app.
+//! Type/PunRelationWhereHasTest.json (an untyped closure parameter of `whereHas()` and its kin forwarded by a relation,
+//! the stub's `$relation is string` conditional resolved from the argument) has its assertions from PHPStan 2.3.7 with
+//! Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRequireExtendsNarrowingTest.json (a model narrowed by `instanceof` on an interface with
+//! `@phpstan-require-extends Model`, alone, next to another condition and again once narrowed) has its assertions and
+//! errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRequireExtendsIntersectionsTest.json (a class string of a model and an interface with
+//! `@phpstan-require-extends Model` narrowed by `is_a()`, and intersections with such an interface narrowed again) has
+//! its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunPivotOverrideTest.json (a pivot's `setKeysForSelectQuery()` overridden without native types) has its errors
+//! from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunIntersectedModelsTest.json (static calls on `class-string<Model&Publishable>` and `$record::query()` on a
+//! `Model&Publishable`, their builders and collections keeping the intersection) has its assertions from PHPStan 2.3.7
+//! with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunAttributeMakeTest.json (`Attribute::make()`, whose stub's `Attribute<TMakeGet, TMakeSet>` PHPStan drops for
+//! the native `static`) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunFeatureMacrosTest.json (a View macro registered by a feature class the provider of
+//! root/vendor/pun/vendor-view-features names with `::class`, as Livewire's does) has its assertion from PHPStan 2.3.7
+//! with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunPropertyWriteTest.json (a `@property-write` type for assignments, and a `@property` narrowing a parent's
+//! native property typed by a class template) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at
+//! level 8 in a Laravel 13.44.1 app.
+//! Type/PunVariantClassTest.json (a model named `Variant`, which shadows the built-in class) has its assertion from
+//! PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunFinalStaticTest.json (`Builder<static>` returned by a final class and an anonymous class, a trait's scope
+//! included, and `HasMany<Folder, $this>` returned by an anonymous class) has its errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunStaticBuilderCollectionsTest.json (`get()` and `findMany()` on `static::query()` and `$this->newQuery()`
+//! collecting `static`, while `Post::query()`, `self::query()`, `static::all()`, another model's `newQuery()` and a
+//! final model's `$this->newQuery()` collect the class)
+//! has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.45.0 app.
+//! Type/PunNestedEagerLoadTest.json (the closure of a nested eager-load key next to its first relation's key, then
+//! `when()`) has its assertion from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunHigherOrderRelationsTest.json (a relation read through the higher-order `flatMap`) has its assertion from
+//! PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunInvariantMixedArraysTest.json (`Collection<K, array>` returned as `Collection<K, array<mixed>>`, an
+//! invariant template) has its errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunCollectionFilterOffsetsTest.json (`filter()` callbacks that check an offset of an array shape) has its
+//! assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRequireExtendsClassStringsTest.json (a class string narrowed by `is_a(..., true)` on a model and on an
+//! interface with `@phpstan-require-extends Model`) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level
+//! 8 in a Laravel 13.44.1 app.
+//! Type/PunFactoryTraitStatesTest.json (a factory state declared in a trait whose `@phpstan-require-extends` names
+//! the factory that uses it, eight such pairs so that some trait comes first in the population order) has its
+//! assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRawCollectionKeysTest.json (`new Collection($raw->all())` on a `Collection` without generics returned as
+//! `Collection<string, mixed>`: the benevolent `(int|string)` key of a template replaced alone) has its assertions and
+//! errors from PHPStan 2.3.1 with Larastan 3.13.0 at level 8 in a Laravel 13.35 app.
+//! Type/PunIntersectedStaticTest.json (an interface's static methods returning `Model&static` inside `Builder` and
+//! `list`, called on `class-string<Model&Publishable>`, a `Model&Publishable` object, `class-string<Base&Plain>` and
+//! `class-string<TModel>` with `TModel of Model&Publishable`) has its assertions from PHPStan 2.3.7 with Larastan
+//! 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunRequiredModelNarrowingTest.json (a `?Model` narrowed by an interface with `@phpstan-require-extends Model`
+//! in a negated `||` condition, then `$record::query()->find()`, beside an interface without the tag and a
+//! `Model&Labelled` parameter) has its assertions and error from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
+//! Laravel 13.44.1 app.
+//! Type/PunProtectedModelPropertiesTest.json (a relation, a `@property` tag and a migration column named like one of
+//! Model's protected properties, read from outside the model, beside a protected property of a plain class and one
+//! with no magic counterpart) has its assertions and errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a
+//! Laravel 13.44.1 app, with the column's model autoloadable there (root/tests/application's `pun_modules` migration).
+//! Type/PunCollectImplicitMixedTest.json (`collect()` typed by CollectExtension rather than the helper's templates, a
+//! raw generic receiver's templates resolved to their bounds, and a raw `Collection` absorbing a parameterized one in
+//! `??` and ternaries: `array` against `array<mixed>`, and `collect([...])` keeping the helper's templates) has its
+//! assertions and errors from PHPStan 2.3.7 with Larastan 3.14.0 at level 8, run from Larastan's own checkout with this
+//! config. Type/PunCollectInferFromUsageTest.json (`collect()` and `collect([])` left to the helper's templates when
+//! `featureToggles.unresolvedTemplateArguments` turns CollectExtension's inferFromUsage on,
+//! root/tests/Type/data/config-infer-from-usage.neon) has its assertions and errors from the same run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

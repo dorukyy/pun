@@ -16,7 +16,8 @@ use mago_syntax::parser::parse_file;
 use pun_phpstan::resolve::resolve_in;
 use pun_phpstan::symbols::{self, Class, Template};
 use pun_phpstan::types::{
-    NeverKind, Template as TemplateType, Type, decide_type, intersect, mixed, to_phpdoc, union,
+    NeverKind, Template as TemplateType, Type, decide_type, intersect, is_super_type_of, mixed,
+    to_phpdoc, union,
 };
 
 use super::Checker;
@@ -975,12 +976,25 @@ fn inherit(
     {
         return Some(found);
     }
-    let interfaces = class.direct_parent_interfaces.iter().map(|i| {
-        if i.as_bytes().starts_with(b"__internal_do_not_use__") {
-            &b"BackedEnum"[..]
-        } else {
-            i.as_bytes()
-        }
+    // PhpDocInheritanceResolver walks getImmediateInterfaces() in the order the class lists them, and
+    // `direct_parent_interfaces` is a hash set
+    let mut interfaces: Vec<&[u8]> = class
+        .direct_parent_interfaces
+        .iter()
+        .map(|i| {
+            if i.as_bytes().starts_with(b"__internal_do_not_use__") {
+                &b"BackedEnum"[..]
+            } else {
+                i.as_bytes()
+            }
+        })
+        .collect();
+    interfaces.sort_by_cached_key(|i| {
+        class
+            .immediate_interface_position(mago_word::word(i), |n| {
+                c.codebase.get_class_like(n.as_bytes())
+            })
+            .unwrap_or(usize::MAX)
     });
     for interface in interfaces {
         if let Some(i) = c.codebase.get_class_like(interface)
@@ -1351,7 +1365,26 @@ fn method_resolved(
         .iter()
         .map(|p| text(&p.variable.name[1..]))
         .collect();
-    inherit(c, context, m.name.value, own, &positional, 0).unwrap_or_default()
+    let own_return = own.as_ref().is_some_and(|own| own.ret.is_some());
+    let mut resolved = inherit(c, context, m.name.value, own, &positional, 0).unwrap_or_default();
+    // PhpClassReflectionExtension::getPhpDocReturnType(): an inherited `@return` union keeps the members the native
+    // return type accepts, so a child narrowing `array|\Stringable|null` to `array` gets `array<string, mixed>`
+    if !own_return
+        && let (Some(Type::Union(members)), Some(hint)) = (&resolved.ret, &m.return_type_hint)
+    {
+        let native = native(c, &hint.hint, Some(context));
+        if !is_super_type_of(&native, &Type::Union(members.clone())).yes() {
+            let kept: Vec<Type> = members
+                .iter()
+                .filter(|t| is_super_type_of(&native, t).yes())
+                .cloned()
+                .collect();
+            if !kept.is_empty() {
+                resolved.ret = Some(union(kept));
+            }
+        }
+    }
+    resolved
 }
 
 pub(super) fn function(c: &Checker, f: &Function) -> Signature {
@@ -1624,13 +1657,23 @@ pub(super) fn inherited_property_doc(
                 .map(|t| pun_phpstan::resolve::resolve_str(t, Some(&class.name)));
         }
         let reflected = if declaring.kind.is_trait() {
-            std::iter::successors(Some(parent), |k| {
-                k.direct_parent_class
-                    .and_then(|p| c.codebase.get_class_like(p.as_bytes()))
-            })
-            .take(super::overriding::ANCESTRY)
-            .find(|k| k.used_traits.contains(&declaring.name))
-            .unwrap_or(parent)
+            // `used_traits` also holds the parents' traits: the class that declares the property is the nearest one
+            // that uses the trait itself, else (a trait that a trait uses) the farthest one that has it
+            let chain = || {
+                std::iter::successors(Some(parent), |k| {
+                    k.direct_parent_class
+                        .and_then(|p| c.codebase.get_class_like(p.as_bytes()))
+                })
+                .take(super::overriding::ANCESTRY)
+            };
+            chain()
+                .find(|k| k.direct_trait_names().any(|t| t == declaring.name))
+                .or_else(|| {
+                    chain()
+                        .filter(|k| k.used_traits.contains(&declaring.name))
+                        .last()
+                })
+                .unwrap_or(parent)
         } else {
             declaring
         };
@@ -1876,7 +1919,12 @@ impl<'c, 'a, 'arena> Classes<'c, 'a, 'arena> {
 
     fn build(&self, name: &str) -> Option<Class> {
         let c = self.checker;
-        let k = c.codebase.get_class_like(name.as_bytes())?;
+        // An anonymous class's object type carries its display name (`Shape@anonymous/a.php:6`), which names no class
+        // in the codebase: find the class this file declares under it
+        let k = c.codebase.get_class_like(name.as_bytes()).or_else(|| {
+            let (internal, _) = c.anonymous.iter().find(|(_, display)| *display == name)?;
+            c.codebase.get_class_like(internal)
+        })?;
         let canonical = |w: &mago_word::Word| {
             c.codebase
                 .get_class_like(w.as_bytes())
@@ -1924,7 +1972,11 @@ impl<'c, 'a, 'arena> Classes<'c, 'a, 'arena> {
             })
             .collect();
         Some(Class {
-            name: original_name(k),
+            name: if k.name.as_bytes().starts_with(b"{anonymous-class:") {
+                name.to_string()
+            } else {
+                original_name(k)
+            },
             ancestors,
             templates,
             cases: k.enum_cases.keys().map(|w| text(w.as_bytes())).collect(),
@@ -2127,6 +2179,13 @@ fn serialize(t: &Type) -> String {
 }
 
 pub(super) fn with_classes<R>(c: &Checker, f: impl FnOnce() -> R) -> R {
+    let declared = |name: &str| {
+        (c.codebase.get_class_like(name.as_bytes())).is_some_and(|k| k.flags.is_user_defined())
+    };
+    symbols::with_declared_classes(&declared, || with_class_providers(c, f))
+}
+
+fn with_class_providers<R>(c: &Checker, f: impl FnOnce() -> R) -> R {
     let classes = Classes::new(c);
     let functions = |name: &str| c.codebase.get_function(name.as_bytes()).is_some();
     let properties = |t: &Type, name: &str| c.object_property(t, name);

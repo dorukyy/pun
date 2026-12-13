@@ -6,7 +6,7 @@ mod collectors;
 mod config;
 mod console;
 mod dispatch;
-mod extensions;
+pub(super) mod extensions;
 mod factories;
 mod forwards;
 mod helpers;
@@ -138,6 +138,8 @@ pub struct Larastan {
     pub schema_directories: Vec<PathBuf>,
     pub(crate) macros: std::sync::Arc<crate::larastan::macros::Macros>,
     pub(crate) commands: std::sync::Arc<Vec<crate::larastan::console::Command>>,
+    /// The Eloquent builder's `$passthru` for the project's Laravel version (BuilderHelper::getPassthru()).
+    pub(crate) passthru: std::sync::Arc<Vec<&'static str>>,
 }
 
 impl Larastan {
@@ -162,6 +164,7 @@ impl Larastan {
             macros: Default::default(),
             app: Default::default(),
             models: Default::default(),
+            passthru: Arc::new(forwards::passthru(None)),
         }
     }
 
@@ -347,6 +350,9 @@ impl crate::AnalyseExtension for Larastan {
         self.models = Arc::new(crate::laravel::models(app, project, codebase));
         self.commands = Arc::new(crate::larastan::console::commands(project, codebase));
         self.app = Arc::new(crate::larastan::app::App::load(&self.root));
+        self.passthru = Arc::new(forwards::passthru(
+            crate::larastan::stubs::laravel_version(&self.root).as_deref(),
+        ));
         self.macros = Arc::new(crate::larastan::macros::Macros::load(
             &self.bootstrap_files,
             &project.analysed,
@@ -379,7 +385,8 @@ impl crate::AnalyseExtension for Larastan {
             registry.register_method_provider(ConfigTypes(Arc::clone(&self.configs)));
         }
         registry.register_method_provider(HelperMethods(Arc::clone(&self.app)));
-        registry.register_method_provider(ModelForwards(contents.to_vec()));
+        registry
+            .register_method_provider(ModelForwards(contents.to_vec(), Arc::clone(&self.passthru)));
         registry.register_method_provider(ConsoleTypes(Arc::clone(&self.commands)));
         registry.register_method_provider(AppMethods(Arc::clone(&self.app), contents.to_vec()));
         registry.register_function_provider(AppFunctions(
@@ -757,10 +764,27 @@ fn late_of(
         });
         found.get() || super::declared::has_template(t)
     }
+    // a model from a receiver's call-site variance (`Builder<covariant Model>`) is the model itself: a type projection
+    // gives its type to the template it resolves (GenericObjectType::getTypeArgument())
+    let args: Vec<Type> = (args.iter())
+        .map(|t| match t {
+            Type::Projection(_, inner) => (**inner).clone(),
+            t => t.clone(),
+        })
+        .collect();
+    let args = args.as_slice();
     if args.iter().any(late) {
         return Type::Object(name.into(), args.to_vec(), false);
     }
-    resolve_late(codebase, name, args).unwrap_or(Type::Never(NeverKind::Implicit))
+    resolve_late(codebase, name, args).unwrap_or_else(|| match name {
+        // RelationOfType::getResult(): no relation found (a collection of `mixed`) is `Relation<mixed, mixed, mixed>`
+        "relation-of" => Type::Object(
+            "Illuminate\\Database\\Eloquent\\Relations\\Relation".into(),
+            vec![pun_phpstan::types::mixed(); 3],
+            false,
+        ),
+        _ => Type::Never(NeverKind::Implicit),
+    })
 }
 
 /// BuilderOfType::getResult() of a template: the builder of the template's bound, generic in the template itself.
@@ -827,7 +851,16 @@ pub(crate) fn resolve_late(
         )
     }
     let arguments: Vec<TUnion> = std::iter::once(model).chain(key).collect();
-    forwards::late_builder(codebase, name.as_bytes(), &arguments).map(|t| from(&t))
+    let resolved = forwards::late_builder(codebase, name.as_bytes(), &arguments).map(|t| from(&t));
+    // determineBuilderClass($className, $modelType): `builder-of<static>` is the builder of `static`
+    match (name, args, resolved) {
+        ("builder-of", [s @ Type::Static(..)], Some(Type::Object(builder, model, n)))
+            if model.len() == 1 =>
+        {
+            Some(Type::Object(builder, vec![s.clone()], n))
+        }
+        (_, _, resolved) => resolved,
+    }
 }
 
 fn type_node(

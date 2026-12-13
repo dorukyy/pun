@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use mago_names::kind::NameKind;
 use mago_names::scope::NamespaceScope;
+use mago_phpdoc_syntax::cst::ConstantExpression;
 use mago_phpdoc_syntax::cst::TagValue;
 use mago_phpdoc_syntax::cst::Visibility as DocblockVisibility;
 use mago_reporting::Annotation;
@@ -382,6 +383,7 @@ where
                     let parent_name = ascii_lowercase_word(parent_name);
 
                     class_like_metadata.add_direct_parent_interface(parent_name);
+                    class_like_metadata.listed_parent_interfaces.push(parent_name);
                 }
             }
         }
@@ -395,6 +397,7 @@ where
             let interface_name = ascii_lowercase_word(interface_name);
 
             class_like_metadata.add_direct_parent_interface(interface_name);
+            class_like_metadata.listed_parent_interfaces.push(interface_name);
         }
     }
 
@@ -475,6 +478,35 @@ where
             type_context = type_context.with_type_alias(word(type_alias.alias.value));
         }
 
+        for resolve_bounds in [false, true] {
+            for tag in document.tags() {
+                let TagValue::Template(template) = &tag.value else {
+                    continue;
+                };
+
+                let template_name = word(template.name.value);
+                let placeholder = type_context.get_template_definitions_mut().remove(&template_name);
+                let bound = match &template.bound {
+                    Some(bound) if resolve_bounds => {
+                        builder::get_union_from_type(bound.r#type, scope, &type_context, Some(original_name)).ok()
+                    }
+                    _ => None,
+                };
+
+                type_context = match bound {
+                    Some(bound) => type_context.with_template_definition(
+                        template_name,
+                        vec![GenericTemplate::new(GenericParent::ClassLike(name), bound)],
+                    ),
+                    None => type_context.with_template_definition(
+                        template_name,
+                        placeholder
+                            .unwrap_or_else(|| vec![GenericTemplate::new(GenericParent::ClassLike(name), get_mixed())]),
+                    ),
+                };
+            }
+        }
+
         let mut template_variance = Vec::new();
         for tag in document.tags() {
             let TagValue::Template(template) = &tag.value else {
@@ -482,6 +514,7 @@ where
             };
 
             let template_name = word(template.name.value);
+            type_context.get_template_definitions_mut().remove(&template_name);
             let template_as_type = if let Some(bound) = &template.bound {
                 match builder::get_union_from_type(bound.r#type, scope, &type_context, Some(original_name)) {
                     Ok(tunion) => tunion,
@@ -974,6 +1007,23 @@ where
             }
         }
 
+        for tag in document.tags() {
+            let TagValue::Yield(yield_tag) = &tag.value else {
+                continue;
+            };
+
+            match get_type_metadata_from_type(yield_tag.r#type, Some(original_name), &type_context, scope) {
+                Ok(yield_type) => class_like_metadata.yield_type = Some(yield_type),
+                Err(typing_error) => {
+                    class_like_metadata.issues.push(typing_error_issue(
+                        "Could not resolve the type in the `@psalm-yield` tag.",
+                        ScanningIssueKind::InvalidYieldTag,
+                        &typing_error,
+                    ));
+                }
+            }
+        }
+
         let mut method_tags = Vec::new();
         let mut last_method_tags = WordMap::default();
         for tag in document.tags() {
@@ -1030,9 +1080,17 @@ where
                 );
 
                 if let Some(parameter_type) = argument.r#type {
-                    function_parameter_metadata.set_type_declaration_metadata(
-                        get_type_metadata_from_type(parameter_type, Some(original_name), &type_context, scope).ok(),
-                    );
+                    let mut type_metadata =
+                        get_type_metadata_from_type(parameter_type, Some(original_name), &type_context, scope).ok();
+
+                    // As for a real parameter, a `null` default makes the type nullable.
+                    if let Some(type_metadata) = type_metadata.as_mut()
+                        && argument.default.is_some_and(|default| matches!(default.value, ConstantExpression::Null(_)))
+                    {
+                        type_metadata.type_union = type_metadata.type_union.clone().as_nullable();
+                    }
+
+                    function_parameter_metadata.set_type_declaration_metadata(type_metadata);
                 }
 
                 // PHPStan's PhpDocNodeResolver: a `null` default adds `null` to the parameter's type

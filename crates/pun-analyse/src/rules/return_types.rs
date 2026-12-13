@@ -35,7 +35,7 @@ use mago_codex::ttype::{
 };
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    CompositeString, Expression, FunctionCall, Literal, PartialApplication, StringPart,
+    CompositeString, Expression, FunctionCall, Literal, PartialApplication, StringPart, Variable,
 };
 use pun_phpstan::types::Tri;
 
@@ -49,9 +49,16 @@ pub(super) fn registry(
         extension.register(&mut registry, contents, names);
     }
     registry.register_function_provider(Benevolent);
+    registry.register_function_provider(ConstantSprintf);
     registry.register_function_provider(ReplaceOfMixed);
+    registry.register_function_provider(StrtotimeOfMixed);
+    registry.register_function_provider(Hrtime);
     registry.register_function_provider(GetClass);
     registry.register_function_provider(ClassRelations);
+    // IteratorToArrayFunctionReturnTypeExtension: the iterable value type, which reads an intersection's members
+    registry.register_function_provider(
+        mago_analyzer::plugin::libraries::stdlib::spl::IteratorToArrayProvider,
+    );
     registry.register_function_provider(
         mago_analyzer::plugin::libraries::stdlib::array::ArrayIsListProvider,
     );
@@ -62,6 +69,10 @@ pub(super) fn registry(
     registry.register_function_provider(super::array_column::ArrayColumn);
     registry.register_function_provider(ParseUrl);
     registry.register_function_provider(MinMax);
+    registry.register_function_provider(Pow);
+    registry.register_function_provider(super::implode::Implode);
+    registry.register_function_provider(MbConvertEncoding);
+    registry.register_function_provider(super::curl_getinfo::CurlGetinfo);
     registry.register_function_provider(
         mago_analyzer::plugin::libraries::stdlib::constant::ConstantProvider,
     );
@@ -69,14 +80,25 @@ pub(super) fn registry(
     registry.register_function_call_hook(builtins.clone());
     registry.register_function_provider(builtins);
     registry.register_method_provider(ClosureMethods(contents.to_vec()));
+    registry.register_function_provider(super::array_keys::ArrayKeys);
+    registry.register_function_provider(super::array_chunk::ArrayChunk);
     registry.register_function_provider(super::array_fill::ArrayFill);
+    registry.register_function_provider(super::proc_open::ProcOpen);
+    registry.register_function_provider(super::compact::Compact);
     registry.register_function_provider(super::array_sum::ArraySum);
+    registry.register_function_provider(super::current::Current);
+    registry.register_function_provider(super::range::Range);
+    registry.register_function_provider(super::array_merge::ArrayMerge);
+    registry.register_function_provider(super::argument_based::ArgumentBased);
+    registry.register_function_assertion_provider(super::in_array::InArray);
     registry.register_function_provider(super::date_format::DateFormat);
+    registry.register_function_provider(super::date_format::Date);
     registry.register_method_provider(super::date_format::DateFormat);
     registry.register_method_provider(super::randomizer::Randomizer);
     registry.register_method_provider(super::enum_methods::EnumMethods);
     registry.register_method_provider(super::exception_codes::ExceptionCodes);
     registry.register_function_provider(super::flip_intersect::FlipIntersect);
+    registry.register_function_assertion_provider(super::str_containing::StrContaining);
     registry
 }
 
@@ -129,20 +151,129 @@ impl ConstantArrayMap {
         else {
             return false;
         };
+        // ArrayMapFunctionReturnTypeExtension prices the callback with the array's values: Pun does so for constant
+        // arrays and for a callback whose return names its own templates (`$basket->get(...)`)
+        let templated = matches!(callback.types.as_ref(), [TAtomic::Callable(callable)]
+            if callable.get_signature().and_then(|s| s.get_return_type()).is_some_and(|t| t.has_template_types()));
         invocation.argument_count() == 2
             && (callback.is_null()
+                || templated
                 || invocation
                     .get_argument(1, &[b"array"])
                     .and_then(|array| context.get_expression_type(array))
                     .and_then(TUnion::get_single_array)
                     .is_some_and(|array| match array {
                         TArray::Keyed(keyed) => {
-                            keyed.known_items.is_some() && keyed.parameters.is_none()
+                            keyed.known_items.is_some() != keyed.parameters.is_some()
                         }
                         TArray::List(list) => {
                             list.known_elements.is_some() && list.element_type.is_never()
                         }
                     }))
+    }
+
+    /// The arrays of a call with two or more of them, each a plain positional argument.
+    fn arrays<'ast, 'arena>(
+        invocation: &InvocationInfo<'_, 'ast, 'arena>,
+    ) -> Option<Vec<&'ast Expression<'arena>>> {
+        let arguments = invocation.arguments();
+        if arguments.len() < 3
+            || arguments
+                .iter()
+                .any(|argument| argument.is_unpacked() || !argument.is_positional())
+        {
+            return None;
+        }
+        arguments[1..]
+            .iter()
+            .map(|argument| argument.value())
+            .collect()
+    }
+
+    /// Each array's iterable value type.
+    fn values(
+        context: &ProviderContext<'_, '_, '_>,
+        arrays: &[&Expression<'_>],
+    ) -> Option<Vec<TUnion>> {
+        let codebase = context.codebase();
+        arrays
+            .iter()
+            .map(|array| {
+                let array = context.get_expression_type(*array)?;
+                let values = array.types.iter().map(|atomic| match atomic {
+                    TAtomic::Array(array) => get_array_parameters(array, codebase).1,
+                    _ => get_iterable_parameters(atomic, codebase)
+                        .map_or_else(get_mixed, |(_, value)| value),
+                });
+                values.reduce(|a, b| {
+                    combine_union_types(&a, &b, codebase, CombinerOptions::default())
+                })
+            })
+            .collect()
+    }
+
+    /// `getArraySize()->getConstantScalarValues()` when it is a single size.
+    fn size(array: &TUnion) -> Option<usize> {
+        let sizes = array.types.iter().map(|atomic| match atomic {
+            TAtomic::Array(TArray::List(list)) if list.element_type.is_never() => list.known_count,
+            TAtomic::Array(TArray::Keyed(keyed)) if keyed.parameters.is_none() => keyed
+                .known_items
+                .as_ref()
+                .filter(|items| items.values().all(|(optional, _)| !optional))
+                .map(|items| items.len()),
+            _ => None,
+        });
+        let sizes: Option<Vec<usize>> = sizes.collect();
+        let sizes = sizes?;
+        let first = *sizes.first()?;
+        sizes.iter().all(|size| *size == first).then_some(first)
+    }
+
+    /// ArrayMapFunctionReturnTypeExtension with two or more arrays: a list whose values are the callback's return
+    /// for the arrays' values, or with a `null` callback a tuple of those values, each nullable unless the arrays
+    /// have one equal size or are the same variable.
+    fn multiple(
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let arrays = Self::arrays(invocation)?;
+        let callback = invocation.get_argument(0, &[b"callback"])?;
+        let values = Self::values(context, &arrays)?;
+        let value = if context.get_expression_type(callback)?.is_null() {
+            let types = (arrays.iter())
+                .map(|array| context.get_expression_type(*array))
+                .collect::<Option<Vec<_>>>()?;
+            let expected = Self::size(types[0]);
+            let same_size = (expected.is_some() && types.iter().all(|t| Self::size(t) == expected))
+                || arrays.iter().all(|array| match (array, arrays[0]) {
+                    (
+                        Expression::Variable(Variable::Direct(a)),
+                        Expression::Variable(Variable::Direct(b)),
+                    ) => a.name == b.name,
+                    _ => false,
+                });
+            let tuple = values
+                .into_iter()
+                .map(|v| if same_size { v } else { v.as_nullable() })
+                .enumerate()
+                .map(|(index, v)| (index, (false, v)))
+                .collect();
+            TUnion::from_atomic(TAtomic::Array(TArray::List(TList::from_known_elements(
+                tuple,
+            ))))
+        } else {
+            context
+                .get_callback_return_type(callback, &values)
+                .cloned()
+                .unwrap_or_else(get_mixed)
+        };
+        let mut list = TList::new(Arc::new(value));
+        list.non_empty = context
+            .get_expression_type(arrays[0])?
+            .types
+            .iter()
+            .all(|atomic| matches!(atomic, TAtomic::Array(array) if array.is_non_empty()));
+        Some(TUnion::from_atomic(TAtomic::Array(TArray::List(list))))
     }
 }
 
@@ -162,6 +293,24 @@ impl FunctionReturnTypeProvider for ConstantArrayMap {
         context: &ProviderContext<'_, '_, '_>,
         invocation: &InvocationInfo<'_, 'ast, 'arena>,
     ) -> Vec<CallbackInvocation<'ast, 'arena>> {
+        if let Some(arrays) = Self::arrays(invocation) {
+            let Some(callback) = invocation.get_argument(0, &[b"callback"]) else {
+                return Vec::new();
+            };
+            if context
+                .get_expression_type(callback)
+                .is_none_or(TUnion::is_null)
+            {
+                return Vec::new();
+            }
+            return Self::values(context, &arrays)
+                .map(|arguments| CallbackInvocation {
+                    callback,
+                    arguments,
+                })
+                .into_iter()
+                .collect();
+        }
         if !Self::applies(context, invocation) {
             return Vec::new();
         }
@@ -173,9 +322,37 @@ impl FunctionReturnTypeProvider for ConstantArrayMap {
         context: &ProviderContext<'_, '_, '_>,
         invocation: &InvocationInfo<'_, '_, '_>,
     ) -> Option<TUnion> {
-        Self::applies(context, invocation)
-            .then(|| ArrayMapProvider.get_return_type(context, invocation))
-            .flatten()
+        if Self::arrays(invocation).is_some() {
+            return Self::multiple(context, invocation);
+        }
+        if !Self::applies(context, invocation) {
+            return None;
+        }
+        let array = invocation
+            .get_argument(1, &[b"array"])
+            .and_then(|array| context.get_expression_type(array))
+            .and_then(TUnion::get_single_array);
+        // ArrayMapFunctionReturnTypeExtension: one array that is not a shape keeps its keys and its non-emptiness,
+        // its values are the callback's return type; with a null callback the array is returned as it is
+        let callback = invocation.get_argument(0, &[b"callback"])?;
+        if let Some(TArray::Keyed(keyed)) = array
+            && keyed.known_items.is_none()
+            && let Some((key, value)) = keyed.parameters.as_ref()
+            && !context
+                .get_expression_type(callback)
+                .is_some_and(TUnion::is_null)
+        {
+            let returned = context
+                .get_callback_return_type(callback, std::slice::from_ref(&**value))?
+                .clone();
+            if returned.has_template_types() {
+                return None;
+            }
+            let mapped = TKeyedArray::new_with_parameters(Arc::clone(key), Arc::new(returned))
+                .with_non_empty(keyed.is_non_empty());
+            return Some(TUnion::from_atomic(TAtomic::Array(TArray::Keyed(mapped))));
+        }
+        ArrayMapProvider.get_return_type(context, invocation)
     }
 }
 
@@ -1088,12 +1265,48 @@ impl BuiltinFunctions {
             values = Some(combine(values, &value));
         }
         if !general {
-            return None;
+            return Self::constant_array_replace(context, invocation);
         }
         let mut array = TKeyedArray::new();
         array.non_empty = non_empty || items.values().any(|(optional, _)| !optional);
         array.known_items = (!items.is_empty()).then(|| items.into());
         array.parameters = Some((Arc::new(keys?), Arc::new(values?)));
+        Some(TUnion::from_atomic(TAtomic::Array(TArray::Keyed(array))))
+    }
+
+    /// `ArrayReplaceFunctionReturnTypeExtension` when every argument is an array shape: each offset of a later
+    /// shape replaces the one before it, and an optional one adds its value to the one before it.
+    fn constant_array_replace(
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let mut items = KnownItems::default();
+        for argument in invocation.arguments() {
+            let ty = context.get_expression_type(argument.value()?)?;
+            let [TAtomic::Array(TArray::Keyed(array))] = ty.types.as_ref() else {
+                return None;
+            };
+            for (key, (optional, value)) in array.known_items.iter().flat_map(|items| items.iter())
+            {
+                match items.get_mut(key) {
+                    Some((_, existing)) if *optional => {
+                        *existing = combine_union_types(
+                            value,
+                            existing,
+                            context.codebase(),
+                            CombinerOptions::default(),
+                        );
+                    }
+                    Some(existing) => *existing = (false, value.clone()),
+                    None => {
+                        items.insert(*key, (*optional, value.clone()));
+                    }
+                }
+            }
+        }
+        let mut array = TKeyedArray::new();
+        array.non_empty = items.values().any(|(optional, _)| !optional);
+        array.known_items = (!items.is_empty()).then(|| items.into());
         Some(TUnion::from_atomic(TAtomic::Array(TArray::Keyed(array))))
     }
 
@@ -1633,6 +1846,73 @@ impl FunctionReturnTypeProvider for ClassRelations {
     }
 }
 
+/// SprintfFunctionDynamicReturnTypeExtension::getConstantType(): `sprintf()` of a constant format and constant
+/// arguments is the formatted constant string. Pun formats the plain `%s`, `%d` and `%%` conversions; any other
+/// format keeps the general return type.
+struct ConstantSprintf;
+
+impl Provider for ConstantSprintf {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for ConstantSprintf {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"sprintf")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let arguments = invocation.arguments();
+        let (format, values) = arguments.split_first()?;
+        if arguments.iter().any(|a| a.is_unpacked()) {
+            return None;
+        }
+        let format = context
+            .get_expression_type(format.value()?)?
+            .get_single_literal_string_value()?;
+        let mut values = values.iter();
+        let mut out = Vec::with_capacity(format.len());
+        let mut bytes = format.iter();
+        while let Some(&b) = bytes.next() {
+            if b != b'%' {
+                out.push(b);
+                continue;
+            }
+            let string = match bytes.next()? {
+                b'%' => {
+                    out.push(b'%');
+                    continue;
+                }
+                b's' => true,
+                b'd' => false,
+                _ => return None,
+            };
+            let ty = context.get_expression_type(values.next()?.value()?)?;
+            match ty.get_single_literal_string_value() {
+                Some(v) if string => out.extend_from_slice(v),
+                _ => {
+                    out.extend_from_slice(
+                        ty.get_single_literal_int_value()?.to_string().as_bytes(),
+                    );
+                }
+            }
+        }
+        // PHP's sprintf() ignores surplus arguments, but they are still evaluated: their types must be constant too
+        for value in values {
+            let ty = context.get_expression_type(value.value()?)?;
+            ty.get_single_literal_string_value()
+                .map(|_| ())
+                .or_else(|| ty.get_single_literal_int_value().map(|_| ()))?;
+        }
+        Some(mago_codex::ttype::get_literal_string(mago_word::word(&out)))
+    }
+}
+
 struct Benevolent;
 
 impl Provider for Benevolent {
@@ -1673,6 +1953,192 @@ impl FunctionReturnTypeProvider for Benevolent {
     }
 }
 
+/// StrtotimeFunctionReturnTypeExtension: `strtotime()` of a `mixed` value is the benevolent `(int|false)`.
+struct StrtotimeOfMixed;
+
+impl Provider for StrtotimeOfMixed {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for StrtotimeOfMixed {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"strtotime")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let time = context.get_expression_type(invocation.get_argument(0, &[b"datetime"])?)?;
+        if !time.is_mixed() {
+            return None;
+        }
+        let function = context
+            .codebase()
+            .get_function(invocation.function_name().as_bytes())?;
+        let ret = function
+            .return_type_metadata
+            .as_ref()
+            .or(function.return_type_declaration_metadata.as_ref())?;
+        Some(benevolent(ret.type_union.clone()))
+    }
+}
+
+/// PowFunctionReturnTypeExtension: `pow()` is the `**` it computes rather than its stub's GMP overload. PHPStan's
+/// getPowType folds constant operands, gives `float` when an operand is a float, and otherwise the benevolent
+/// `(float|int)`, also for an exponent that Mago's `pow()` provider proves non-negative.
+struct Pow;
+
+impl Provider for Pow {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for Pow {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"pow")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let computed = mago_analyzer::plugin::libraries::stdlib::math::PowProvider
+            .get_return_type(context, invocation)?;
+        let folded = computed.types.iter().all(|atomic| match atomic {
+            TAtomic::Scalar(TScalar::Integer(integer)) => integer.get_literal_value().is_some(),
+            _ => true,
+        });
+        if folded {
+            return Some(computed);
+        }
+        Some(benevolent(crate::larastan::config::type_from_text(
+            b"float|int",
+        )?))
+    }
+}
+
+/// MbConvertEncodingFunctionReturnTypeExtension: on PHP 8, `mb_convert_encoding()` of a string is a `string`. It
+/// returns `false` only when it has to detect the source encoding: a `from_encoding` that lists two or more
+/// candidates (an array, or a string with a comma), `auto`, or one that is not known. Other subjects keep the stub.
+struct MbConvertEncoding;
+
+impl Provider for MbConvertEncoding {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for MbConvertEncoding {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"mb_convert_encoding")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let subject = context.get_expression_type(invocation.get_argument(0, &[b"string"])?)?;
+        if !subject.is_any_string() {
+            return None;
+        }
+        let may_detect = match invocation.get_argument(2, &[b"from_encoding"]) {
+            None => false,
+            Some(from) => context
+                .get_expression_type(from)?
+                .types
+                .iter()
+                .any(detects_encoding),
+        };
+        crate::larastan::config::type_from_text(if may_detect {
+            b"string|false"
+        } else {
+            b"string"
+        })
+    }
+}
+
+/// Whether a `from_encoding` of this type makes `mb_convert_encoding()` detect the encoding, and so may fail:
+/// PHPStan's check of a constant array with more than one value, a string with a comma or `auto`, or a type it
+/// can't read.
+fn detects_encoding(atomic: &TAtomic) -> bool {
+    match atomic {
+        TAtomic::Null => false,
+        TAtomic::Scalar(TScalar::String(string)) => {
+            string.get_known_literal_value().is_none_or(|value| {
+                value.contains(&b',') || value.trim_ascii().eq_ignore_ascii_case(b"auto")
+            })
+        }
+        TAtomic::Array(TArray::Keyed(keyed)) => {
+            keyed.parameters.is_some()
+                || keyed
+                    .known_items
+                    .as_ref()
+                    .is_some_and(|items| items.len() > 1)
+        }
+        TAtomic::Array(TArray::List(list)) => {
+            !list.element_type.is_never()
+                || list
+                    .known_elements
+                    .as_ref()
+                    .is_some_and(|elements| elements.len() > 1)
+        }
+        _ => true,
+    }
+}
+
+/// HrtimeFunctionReturnTypeExtension: `hrtime(true)` is the benevolent `(float|int<1, max>)`, `hrtime()` and
+/// `hrtime(false)` the `[seconds, nanoseconds]` list, neither `false`.
+struct Hrtime;
+
+impl Provider for Hrtime {
+    fn meta() -> &'static ProviderMeta {
+        &META
+    }
+}
+
+impl FunctionReturnTypeProvider for Hrtime {
+    fn targets() -> FunctionTarget {
+        FunctionTarget::Exact(b"hrtime")
+    }
+
+    fn get_return_type(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<TUnion> {
+        let array =
+            crate::larastan::config::type_from_text(b"array{int<1, max>, int<0, 999999999>}")?;
+        let number = benevolent(crate::larastan::config::type_from_text(
+            b"int<1, max>|float",
+        )?);
+        let Some(argument) = invocation.get_argument(0, &[b"as_number"]) else {
+            return Some(array);
+        };
+        let argument = context.get_expression_type(argument)?;
+        Some(if argument.is_true() {
+            number
+        } else if argument.is_false() {
+            array
+        } else {
+            TUnion::from_vec(
+                array
+                    .types
+                    .iter()
+                    .chain(number.types.iter())
+                    .cloned()
+                    .collect(),
+            )
+        })
+    }
+}
+
 struct ReplaceOfMixed;
 
 impl Provider for ReplaceOfMixed {
@@ -1683,7 +2149,13 @@ impl Provider for ReplaceOfMixed {
 
 impl FunctionReturnTypeProvider for ReplaceOfMixed {
     fn targets() -> FunctionTarget {
-        FunctionTarget::ExactMultiple(&[b"str_replace", b"str_ireplace", b"substr_replace"])
+        FunctionTarget::ExactMultiple(&[
+            b"str_replace",
+            b"str_ireplace",
+            b"substr_replace",
+            b"preg_replace",
+            b"preg_replace_callback",
+        ])
     }
 
     fn get_return_type(
@@ -1706,8 +2178,26 @@ impl FunctionReturnTypeProvider for ReplaceOfMixed {
                     .iter()
                     .all(|t| matches!(t, TAtomic::Scalar(_) | TAtomic::Null))
                 && subject.types.iter().any(string);
-            return (no_array && !subject.types.iter().all(string))
-                .then(mago_codex::ttype::get_string);
+            if !no_array || subject.types.iter().all(string) {
+                return None;
+            }
+            // ReplaceFunctionsDynamicReturnTypeExtension: a subject of strings, other scalars and `null` gives a
+            // string, and `preg_replace()`'s can still fail with `null` (canReturnNull())
+            return Some(if name.starts_with("preg_") {
+                TUnion::from_vec(vec![
+                    mago_codex::ttype::get_string().types[0].clone(),
+                    TAtomic::Null,
+                ])
+            } else {
+                mago_codex::ttype::get_string()
+            });
+        }
+        // `preg_replace()`'s functionMap return is the conditional `($subject is array ? array<string>|null :
+        // string|null)`: a mixed subject resolves it to both branches, as a benevolent union
+        if name.starts_with("preg_") {
+            return Some(benevolent(crate::larastan::config::type_from_text(
+                b"array<string>|string|null",
+            )?));
         }
         let [variant] = super::reflection::builtins(80400)
             .functions

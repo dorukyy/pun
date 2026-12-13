@@ -1,3 +1,4 @@
+use foldhash::HashSet;
 use mago_allocator::Arena;
 use std::sync::Arc;
 
@@ -340,7 +341,7 @@ where
             method_name,
             selector,
             access_span,
-            0,
+            &mut HashSet::from_iter([class_metadata.name]),
         );
 
         if let Some(mixin_classname) = mixin_methods.first().map(|resolved_method| resolved_method.classname)
@@ -631,6 +632,8 @@ where
             TAtomic::Object(object) => StaticClassType::Object(object),
             _ => StaticClassType::Name(fq_class_id),
         }
+    } else if let ResolutionOrigin::Object { template: Some(parameter), .. } = &classname.origin {
+        StaticClassType::Generic((**parameter).clone())
     } else if defining_class_metadata.kind.is_enum() {
         StaticClassType::Object(TObject::Enum(TEnum { name: defining_class_metadata.original_name, case: None }))
     } else if !classname.intersections.is_empty() {
@@ -939,7 +942,7 @@ fn find_static_method_in_mixins<'ctx, 'arena, A>(
     method_name: Word,
     selector: &ClassLikeMemberSelector<'arena>,
     access_span: Span,
-    depth: usize,
+    visited: &mut HashSet<Word>,
 ) -> Vec<ResolvedMethod>
 where
     A: Arena,
@@ -964,7 +967,7 @@ where
                     method_name,
                     selector,
                     access_span,
-                    depth,
+                    visited,
                 ));
             }
         }
@@ -981,7 +984,7 @@ fn find_static_method_in_single_mixin<'ctx, 'arena, A>(
     method_name: Word,
     selector: &ClassLikeMemberSelector<'arena>,
     access_span: Span,
-    depth: usize,
+    visited: &mut HashSet<Word>,
 ) -> Vec<ResolvedMethod>
 where
     A: Arena,
@@ -991,13 +994,13 @@ where
         return vec![];
     };
 
+    if !visited.insert(mixin_metadata.name) {
+        return vec![];
+    }
+
     let method_id = MethodIdentifier::new(mixin_metadata.original_name, method_name);
     let declaring_method_id = context.codebase.get_declaring_method_identifier(&method_id);
     let Some(function_like) = context.codebase.get_method_by_id(&declaring_method_id) else {
-        if depth >= 8 || mixin_metadata.mixins.is_empty() {
-            return vec![];
-        }
-
         return find_static_method_in_mixins(
             context,
             block_context,
@@ -1005,7 +1008,7 @@ where
             method_name,
             selector,
             access_span,
-            depth + 1,
+            visited,
         );
     };
 

@@ -37,6 +37,7 @@ use mago_codex::ttype::atomic::derived::index_access::TIndexAccess;
 use mago_codex::ttype::atomic::derived::int_mask::TIntMask;
 use mago_codex::ttype::atomic::derived::int_mask_of::TIntMaskOf;
 use mago_codex::ttype::atomic::derived::intersection::TDerivedIntersection;
+use mago_codex::ttype::atomic::derived::iterable_union::TIterableUnion;
 use mago_codex::ttype::atomic::derived::key_of::TKeyOf;
 use mago_codex::ttype::atomic::derived::new::TNew;
 use mago_codex::ttype::atomic::derived::properties_of::TPropertiesOf;
@@ -103,10 +104,12 @@ use mago_word::word;
 
 use crate::artifacts::AnalysisArtifacts;
 use crate::external::AnalysisHookRegistration;
+use crate::external::AttributedClassInitializer;
 use crate::external::AttributedEntryPoint;
 use crate::external::ClassInitializerProvider;
 use crate::external::ClassLikeAnalysisHookRegistration;
 use crate::external::CodebaseScanHookRegistration;
+use crate::external::DeclarativeClassInitializer;
 use crate::external::EffectivePropertyType;
 use crate::external::EntryPoint;
 use crate::external::ExternalAnalysisSession;
@@ -252,6 +255,8 @@ pub(super) struct Registration {
     pub class_initializer_providers: Vec<ClassInitializerProvider>,
     pub entry_points: Vec<EntryPoint>,
     pub attributed_entry_points: Vec<AttributedEntryPoint>,
+    pub class_initializers: Vec<DeclarativeClassInitializer>,
+    pub attributed_class_initializers: Vec<AttributedClassInitializer>,
     pub issue_filter_hooks: Vec<IssueFilterHookRegistration>,
     pub node_analysis_hooks: Vec<NodeAnalysisHookRegistration>,
     pub method_call_analysis_hooks: Vec<MethodCallAnalysisHookRegistration>,
@@ -406,6 +411,8 @@ pub(super) fn decode_registration(payload: &[u8]) -> Result<Registration, Extern
     let mut class_initializer_providers = Vec::new();
     let mut entry_points = Vec::new();
     let mut attributed_entry_points = Vec::new();
+    let mut class_initializers = Vec::new();
+    let mut attributed_class_initializers = Vec::new();
     let mut issue_filter_hooks = Vec::new();
     let mut node_analysis_hooks = Vec::new();
     let mut method_call_analysis_hooks = Vec::new();
@@ -550,6 +557,37 @@ pub(super) fn decode_registration(payload: &[u8]) -> Result<Registration, Extern
                     class,
                     attribute,
                 });
+            }
+
+            let class_initializer_count = reader.read_count("class initializers", MAXIMUM_TARGETS)?;
+            for _ in 0..class_initializer_count {
+                let class =
+                    non_empty(reader.read_bytes("class initializer class")?.to_vec(), "class initializer class")?;
+                let method =
+                    non_empty(reader.read_bytes("class initializer method")?.to_vec(), "class initializer method")?;
+                validate_method_pattern(&class)?;
+                if !is_valid_identifier(&method) {
+                    return Err(protocol("class initializer method must be a valid PHP identifier"));
+                }
+                class_initializers.push(DeclarativeClassInitializer { plugin: index, class, method });
+            }
+
+            let attributed_class_initializer_count =
+                reader.read_count("attributed class initializers", MAXIMUM_TARGETS)?;
+            for _ in 0..attributed_class_initializer_count {
+                let class = non_empty(
+                    reader.read_bytes("attributed class initializer class")?.to_vec(),
+                    "attributed class initializer class",
+                )?;
+                let attribute = non_empty(
+                    reader.read_bytes("class initializer attribute")?.to_vec(),
+                    "class initializer attribute",
+                )?;
+                validate_method_pattern(&class)?;
+                if !is_valid_symbol_name(&attribute) {
+                    return Err(protocol("class initializer attribute must be a valid PHP class-like name"));
+                }
+                attributed_class_initializers.push(AttributedClassInitializer { plugin: index, class, attribute });
             }
 
             let issue_filter_count = reader.read_count("issue-filter hooks", MAXIMUM_PROVIDERS)?;
@@ -716,6 +754,8 @@ pub(super) fn decode_registration(payload: &[u8]) -> Result<Registration, Extern
         class_initializer_providers,
         entry_points,
         attributed_entry_points,
+        class_initializers,
+        attributed_class_initializers,
         issue_filter_hooks,
         node_analysis_hooks,
         method_call_analysis_hooks,
@@ -2039,6 +2079,14 @@ fn encode_derived_snapshot<'type_info>(
                 encode_atomic_snapshot(writer, atomic, types, depth + 1)?;
             }
         }
+        TDerived::IterableUnion(iterable_union) => {
+            writer.write_u8(10);
+            write_snapshot_count(writer, iterable_union.get_members().len(), "iterable union members")?;
+            for member in iterable_union.get_members() {
+                encode_union_snapshot_inner(writer, member, types, depth + 1)?;
+            }
+            encode_union_snapshot_inner(writer, iterable_union.get_value_type(), types, depth + 1)?;
+        }
     }
 
     Ok(())
@@ -2979,7 +3027,7 @@ fn decode_complete_object(reader: &mut PayloadReader<'_>, depth: usize) -> Resul
                 let optional = reader.read_bool("object shape property optional flag")?;
                 known_properties.insert(name, (optional, decode_complete_union(reader, depth + 1)?));
             }
-            TObject::WithProperties(TObjectWithProperties { known_properties, sealed })
+            TObject::WithProperties(TObjectWithProperties { known_properties, sealed, template_keys: BTreeMap::new() })
         }
         5 => TObject::HasMethod(TObjectHasMethod {
             method: word(reader.read_bytes("required method name")?),
@@ -3159,6 +3207,14 @@ fn decode_complete_derived(reader: &mut PayloadReader<'_>, depth: usize) -> Resu
                 intersection.add_intersection_type(decode_complete_atomic(reader, depth + 1)?);
             }
             TDerived::Intersection(intersection)
+        }
+        10 => {
+            let count = reader.read_count("iterable union members", MAXIMUM_TYPE_MEMBERS)?;
+            let mut members = Vec::with_capacity(count);
+            for _ in 0..count {
+                members.push(decode_complete_union(reader, depth + 1)?);
+            }
+            TDerived::IterableUnion(TIterableUnion::new(members, decode_complete_union(reader, depth + 1)?))
         }
         unknown => return Err(protocol(format!("unknown complete derived type kind {unknown}"))),
     })
@@ -3744,6 +3800,12 @@ pub(super) mod testing {
         writer.write_u32(1);
         writer.write_bytes(b"FrameworkTestCase").unwrap();
         writer.write_bytes(b"Framework\\Test").unwrap();
+        writer.write_u32(1);
+        writer.write_bytes(b"FrameworkTestCase").unwrap();
+        writer.write_bytes(b"setUp").unwrap();
+        writer.write_u32(1);
+        writer.write_bytes(b"FrameworkTestCase").unwrap();
+        writer.write_bytes(b"Framework\\Before").unwrap();
         for _ in 0..6 {
             writer.write_u32(0);
         }
@@ -3763,6 +3825,11 @@ pub(super) mod testing {
         assert_eq!(registration.attributed_entry_points[0].source, word(b"demo/plugin"));
         assert_eq!(registration.attributed_entry_points[0].class, b"FrameworkTestCase");
         assert_eq!(registration.attributed_entry_points[0].attribute, b"Framework\\Test");
+        assert_eq!(registration.class_initializers.len(), 1);
+        assert_eq!(registration.class_initializers[0].class, b"FrameworkTestCase");
+        assert_eq!(registration.class_initializers[0].method, b"setUp");
+        assert_eq!(registration.attributed_class_initializers.len(), 1);
+        assert_eq!(registration.attributed_class_initializers[0].attribute, b"Framework\\Before");
         assert_eq!(registration.codebase_scan_hooks.len(), 1);
         assert_eq!(registration.codebase_scan_hooks[0].index, 0);
         assert_eq!(registration.codebase_scan_hooks[0].targets, ["database/migrations/**/*.php"]);
@@ -3823,6 +3890,8 @@ pub(super) mod testing {
         writer.write_u32(0);
         writer.write_u32(0);
         writer.write_u32(0);
+        writer.write_u32(0);
+        writer.write_u32(0);
         writer.finish()
     }
 
@@ -3851,6 +3920,8 @@ pub(super) mod testing {
         writer.write_u32(1);
         writer.write_u8(TARGET_EXACT);
         writer.write_bytes(b"demo_service").unwrap();
+        writer.write_u32(0);
+        writer.write_u32(0);
         writer.write_u32(0);
         writer.write_u32(0);
         writer.write_u32(0);

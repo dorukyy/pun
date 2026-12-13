@@ -6,7 +6,7 @@ use anyhow::Result;
 use pun_phpstan::config::{Options, ProjectFiles, resolve_with};
 use pun_phpstan::di::Files;
 use pun_phpstan::{Array, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -80,6 +80,7 @@ struct WithoutBaselines {
     files: ProjectFiles,
     seen: std::cell::RefCell<BTreeSet<String>>,
     virtual_file: std::cell::RefCell<Option<(String, String)>>,
+    unreadable_php: std::cell::RefCell<BTreeMap<String, String>>,
 }
 
 fn is_baseline(path: &str) -> bool {
@@ -105,6 +106,33 @@ impl Files for WithoutBaselines {
         (self.virtual_file.borrow().as_ref()).is_some_and(|(p, _)| p == path)
             || self.files.is_file(path)
     }
+
+    fn skip_unsupported_php(&self, path: &str, error: &pun_phpstan::phpfile::Error) -> bool {
+        if !is_baseline(path) {
+            (self.unreadable_php.borrow_mut())
+                .insert(pun_phpstan::php::normalize_path(path), error.to_string());
+        }
+        true
+    }
+}
+
+/// The error of resolving phpstan.neon; a missing parameter also names the PHP configs Pun skipped, which may define it.
+fn resolve_error(
+    root: &Path,
+    files: &WithoutBaselines,
+    error: pun_phpstan::config::Error,
+) -> anyhow::Error {
+    let skipped = files.unreadable_php.borrow();
+    if !matches!(error, pun_phpstan::config::Error::MissingParameter(_)) || skipped.is_empty() {
+        return anyhow::anyhow!(error);
+    }
+    let names: Vec<String> = (skipped.iter())
+        .map(|(path, why)| format!("{} ({why})", relative(root, path)))
+        .collect();
+    anyhow::anyhow!(
+        "{error} Pun skipped {}, a PHP config it can't read.",
+        names.join(", ")
+    )
 }
 
 fn relative(root: &Path, path: &str) -> String {
@@ -139,8 +167,9 @@ pub fn from_phpstan(root: &Path, config: &Path) -> Result<Phpstan> {
         files: ProjectFiles::new(&phar, &cwd),
         seen: std::cell::RefCell::default(),
         virtual_file: std::cell::RefCell::default(),
+        unreadable_php: std::cell::RefCell::default(),
     };
-    let resolved = resolve_with(&o, &files).map_err(|e| anyhow::anyhow!(e))?;
+    let resolved = resolve_with(&o, &files).map_err(|e| resolve_error(root, &files, e))?;
     let p = &resolved.parameters;
     let mut out = Phpstan {
         baselines: (files.seen.borrow().iter())
@@ -166,9 +195,15 @@ pub fn from_phpstan(root: &Path, config: &Path) -> Result<Phpstan> {
         .chain(strings(exclude.get_str("analyse")))
         .map(|s| relative(root, &s))
         .collect();
-    let includes = includes(root, config);
+    let includes = includes(root, config, &o);
     for inc in &includes {
         if is_baseline(inc) {
+            continue;
+        }
+        if files.unreadable_php.borrow().contains_key(inc) {
+            continue;
+        }
+        if shared_config(root, inc) {
             continue;
         }
         let rel = relative(root, inc);
@@ -188,6 +223,12 @@ pub fn from_phpstan(root: &Path, config: &Path) -> Result<Phpstan> {
             )),
         }
     }
+    for (path, error) in files.unreadable_php.borrow().iter() {
+        out.unsupported.push((
+            relative(root, path),
+            format!("a PHP config Pun can't read ({error}); its parameters are not migrated"),
+        ));
+    }
     for pkg in installer_extensions(root) {
         if BUILT_IN.iter().any(|b| b.0 == pkg) {
             out.extensions.insert(pkg);
@@ -199,18 +240,19 @@ pub fn from_phpstan(root: &Path, config: &Path) -> Result<Phpstan> {
     out.unsupported
         .extend(custom_classes(root, config, &includes));
     let packages: Vec<&String> = (includes.iter())
-        .filter(|i| package(&relative(root, i)).is_some())
+        .filter(|i| package(&relative(root, i)).is_some() && !shared_config(root, i))
         .collect();
     let mut text = String::from("includes:\n");
     for inc in &packages {
-        writeln!(text, "    - '{inc}'").unwrap();
+        let quoted = pun_phpstan::neon::encode(&Value::str(inc.replace('%', "%%")), false, "");
+        writeln!(text, "    - {quoted}").unwrap();
     }
     writeln!(text, "parameters:\n    level: {}", out.level).unwrap();
     let path = format!("{cwd}/.pun-migrate-defaults.neon");
     *files.virtual_file.borrow_mut() = Some((path.clone(), text));
     o.config = Some(path);
     let defaults = resolve_with(&o, &files)
-        .map_err(|e| anyhow::anyhow!(e))?
+        .map_err(|e| resolve_error(root, &files, e))?
         .parameters;
     let gates = gate_parameters();
     let table = mapping::section(&["phpstan-parameters"]).table();
@@ -259,12 +301,14 @@ pub fn from_phpstan(root: &Path, config: &Path) -> Result<Phpstan> {
         .map(|(n, _)| format!("{n}_type"))
         .collect();
     out.changed.retain(|(n, _)| !aliased.contains(n));
-    // the project's own files: an extension's (in vendor or the phar) come back with the extension
+    // the project's own files, vendor stubs such as php-stubs/wordpress-stubs included: a built-in extension's (in
+    // its package or the phar) come back with the extension
     let own = |names: &[&str]| -> Vec<String> {
         (names.iter())
             .flat_map(|n| strings(p.get_str(n)))
-            .filter(|s| !s.starts_with("phar://") && !s.contains("/vendor/"))
+            .filter(|s| !s.starts_with("phar://"))
             .map(|s| relative(root, &s))
+            .filter(|s| !package(s).is_some_and(|pkg| BUILT_IN.iter().any(|b| b.0 == pkg)))
             .collect()
     };
     out.stubs = own(&["stubFiles"]);
@@ -305,19 +349,20 @@ fn custom_identifiers(p: &Array) -> Vec<(String, String)> {
     out
 }
 
-fn includes(root: &Path, config: &Path) -> Vec<String> {
+fn includes(root: &Path, config: &Path, o: &Options) -> Vec<String> {
     let mut out = vec![];
     let mut todo = vec![config.display().to_string()];
     while let Some(file) = todo.pop() {
         let dir = Path::new(&file).parent().unwrap_or(root).to_path_buf();
         for inc in strings(neon(&file).get_str("includes")) {
+            let inc = pun_phpstan::config::expand_include(o, &inc);
             let path = if inc.starts_with("phar://") {
                 inc
             } else {
                 pun_phpstan::php::normalize_path(&dir.join(inc).display().to_string())
             };
             out.push(path.clone());
-            if package(&relative(root, &path)).is_none() {
+            if package(&relative(root, &path)).is_none() || shared_config(root, &path) {
                 todo.push(path);
             }
         }
@@ -330,6 +375,16 @@ fn neon(file: &str) -> Array {
         .and_then(|b| pun_phpstan::neon::decode_bytes(&b).ok())
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default()
+}
+
+/// A config in a package that is not a PHPStan extension but a shared setup (only `includes` and `parameters`), such as
+/// a coding-standard package's `phpstan.neon`: PHPStan loads it as one of the project's own configs, so its includes
+/// (relative to it) are followed and its parameters migrated.
+fn shared_config(root: &Path, path: &str) -> bool {
+    !path.starts_with("phar://")
+        && package(&relative(root, path))
+            .is_some_and(|pkg| pkg != "phpstan/phpstan" && !BUILT_IN.iter().any(|b| b.0 == pkg))
+        && (neon(path).keys()).all(|k| matches!(k.as_string().as_str(), "includes" | "parameters"))
 }
 
 fn package(rel: &str) -> Option<String> {
@@ -400,7 +455,9 @@ fn custom_classes(root: &Path, config: &Path, includes: &[String]) -> Vec<(Strin
     }
     let own = std::iter::once(config.display().to_string()).chain(
         (includes.iter())
-            .filter(|i| package(&relative(root, i)).is_none() && !is_baseline(i))
+            .filter(|i| {
+                (package(&relative(root, i)).is_none() || shared_config(root, i)) && !is_baseline(i)
+            })
             .cloned(),
     );
     let mut out: Vec<(String, String)> = vec![];
@@ -445,7 +502,9 @@ fn custom_classes(root: &Path, config: &Path, includes: &[String]) -> Vec<(Strin
 fn own_parameters(root: &Path, config: &Path, includes: &[String]) -> BTreeSet<String> {
     let own = std::iter::once(config.display().to_string()).chain(
         (includes.iter())
-            .filter(|i| package(&relative(root, i)).is_none() && !is_baseline(i))
+            .filter(|i| {
+                (package(&relative(root, i)).is_none() || shared_config(root, i)) && !is_baseline(i)
+            })
             .cloned(),
     );
     own.flat_map(|file| {

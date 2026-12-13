@@ -36,6 +36,7 @@ use crate::context::Context;
 use crate::context::block::BlockContext;
 use crate::error::AnalysisError;
 use crate::invocation::InvocationTarget;
+use crate::utils::docblock::docblock_variant;
 use crate::utils::get_type_diff;
 use crate::utils::misc::unwrap_expression;
 
@@ -56,7 +57,21 @@ pub(super) fn is_argument_mutated_by_reference(
         return !argument_type.is_int();
     }
 
+    // Pun: `end()`, `reset()`, `next()` and `prev()` only read their array (PHPStan's `&rw_array_arg`,
+    // PassedByReference::readsArgument()): ArgumentsHandler writes nothing back, so the array keeps its type.
+    if declared_by_reference && moves_array_pointer(invocation_target) {
+        return false;
+    }
+
     declared_by_reference
+}
+
+fn moves_array_pointer(invocation_target: &InvocationTarget<'_>) -> bool {
+    matches!(
+        invocation_target.get_function_like_identifier(),
+        Some(FunctionLikeIdentifier::Function(name))
+            if [&b"end"[..], b"reset", b"next", b"prev"].iter().any(|f| name.as_bytes().eq_ignore_ascii_case(f))
+    )
 }
 
 fn requires_referenceable_argument(invocation_target: &InvocationTarget<'_>, declared_by_reference: bool) -> bool {
@@ -362,7 +377,7 @@ pub fn verify_argument_type<'arena, A>(
     if input_type.is_never() {
         let argument_subject = argument_subject();
         let target_name_str = invocation_target.guess_name(context);
-        context.collector.report_with_code(
+        let (code, issue) = docblock_variant(
             IssueCode::NoValue,
             Issue::error(format!(
                 "{argument_subject} passed to {target_kind_str} `{target_name_str}` has type `never`, meaning it cannot produce a value.",
@@ -380,7 +395,9 @@ pub fn verify_argument_type<'arena, A>(
             .with_help(
                 "Review preceding logic to ensure this argument can receive a value, or remove if unreachable."
             ),
+            input_type.from_docblock(),
         );
+        context.collector.report_with_code(code, issue);
 
         return;
     }
@@ -582,7 +599,11 @@ pub fn verify_argument_type<'arena, A>(
                                     TAtomic::Callable(TCallable::Signature(container_signature)) => {
                                         let parameters = container_signature.get_parameters();
                                         parameters.last().is_some_and(|parameter| parameter.is_variadic())
-                                            || required <= parameters.len()
+                                            || required
+                                                <= parameters
+                                                    .iter()
+                                                    .filter(|parameter| !parameter.has_default())
+                                                    .count()
                                     }
                                     _ => true,
                                 })

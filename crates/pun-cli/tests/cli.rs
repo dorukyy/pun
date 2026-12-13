@@ -287,7 +287,10 @@ fn matches_pint() {
             ),
             _ => format!(r#"Failed to read content from "{}"."#, fix.display()),
         };
-        assert!(want.stdout.starts_with("\n  "), "{}", want.stdout);
+        // Pint fails on the locked file whether or not it printed progress for another file first, and its box may
+        // wrap the path, so only the text before the path is checked.
+        let reason = message.split('"').next().unwrap();
+        assert!(want.stdout.contains(reason), "{}", want.stdout);
         assert_eq!(want.code, Some(1));
         assert_eq!(
             (got.stdout, err, got.code),
@@ -1073,7 +1076,7 @@ fn migrates_php_cs_fixer_config() {
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("pun.toml")).unwrap(),
-        "# Written by `pun migrate` from .php-cs-fixer.php.\n[files]\nexclude = [\"legacy\"]\n\n[format]\npreset = \"empty\"\nnot-name = [\"*.inc\"]\n\n[format.rules]\n\"strings/single-quote\" = true\n\n[lint.rules]\n\"style/no-alias-function\" = \"error\"\n"
+        "# Written by `pun migrate` from .php-cs-fixer.php.\n[files]\nexclude = [\"legacy\"]\n\n[format]\npreset = \"empty\"\nnot-name = [\"*.inc\"]\n\n[format.rules]\n\"strings/single-quote\" = true\n\n[lint.rules]\n\"style/no-alias-function\" = \"error\"\n\n[[lint.overrides]]\nfiles = [\"**/*.inc\"]\n\n[lint.overrides.rules]\n\"style/no-alias-function\" = \"off\"\n"
     );
     pun(&dir, &["format"]);
     let a = || std::fs::read_to_string(dir.join("app/A.php")).unwrap();

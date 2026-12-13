@@ -2,6 +2,7 @@
 
 use mago_allocator::Arena;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use mago_word::Word;
 use mago_word::word;
@@ -18,6 +19,7 @@ use mago_codex::ttype::add_union_type_preserving_array_shapes;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::array::TArray;
 use mago_codex::ttype::atomic::array::key::ArrayKey;
+use mago_codex::ttype::atomic::array::keyed::TKeyedArray;
 use mago_codex::ttype::atomic::array::list::TList;
 use mago_codex::ttype::atomic::derived::TDerived;
 use mago_codex::ttype::atomic::object::TObject;
@@ -170,6 +172,38 @@ where
         return get_never();
     }
 
+    let iterable_parts;
+    let array_like_type = if array_like_type.types.iter().any(|atomic| matches!(atomic, TAtomic::Iterable(_))) {
+        iterable_parts = TUnion::from_vec(
+            array_like_type
+                .types
+                .iter()
+                .flat_map(|atomic| match atomic {
+                    TAtomic::Iterable(iterable) => {
+                        let key_type = iterable.get_key_type().clone();
+                        let value_type = iterable.get_value_type().clone();
+
+                        vec![
+                            TAtomic::Array(TArray::Keyed(TKeyedArray::new_with_parameters(
+                                Arc::new(key_type.clone()),
+                                Arc::new(value_type.clone()),
+                            ))),
+                            TAtomic::Object(TObject::Named(
+                                TNamedObject::new(word("Traversable"))
+                                    .with_type_parameters(Some(vec![key_type, value_type])),
+                            )),
+                        ]
+                    }
+                    other => vec![other.clone()],
+                })
+                .collect(),
+        );
+
+        &iterable_parts
+    } else {
+        array_like_type
+    };
+
     let only_objects = array_like_type.types.iter().all(TAtomic::is_object_type);
     if index_type.is_null() && !index_type.is_keyed_array() && !only_objects {
         context.collector.report_with_code(
@@ -230,6 +264,8 @@ where
     let mut array_atomic_types = array_like_type.types.iter().rev().collect::<Vec<_>>();
 
     let mut value_type = None;
+    let short_circuit_null =
+        is_array_like_nullsafe && array_like_type.has_nullsafe_null() && !array_like_type.is_null();
     let preserve_array_shapes = block_context.flags.inside_reference()
         || block_context.flags.inside_variable_reference()
         || (block_context.flags.inside_loop()
@@ -309,7 +345,7 @@ where
                 accumulate_value_type(&mut value_type, new_type, context.codebase, preserve_array_shapes);
             }
             TAtomic::Scalar(TScalar::String(_)) => {
-                let new_type = handle_array_access_on_string(
+                let mut new_type = handle_array_access_on_string(
                     context,
                     block_context,
                     atomic_var_type.clone(),
@@ -317,6 +353,17 @@ where
                     &mut has_valid_expected_index,
                     &mut expected_index_types,
                 );
+
+                if block_context.flags.inside_isset()
+                    && index_type.types.iter().all(|index| {
+                        index.get_literal_string_value().is_some_and(|value| {
+                            std::str::from_utf8(value).ok().and_then(|v| v.parse::<i64>().ok()).is_none()
+                        })
+                    })
+                {
+                    new_type = get_null();
+                    new_type.set_possibly_undefined(true, None);
+                }
 
                 accumulate_value_type(&mut value_type, new_type, context.codebase, preserve_array_shapes);
             }
@@ -335,7 +382,8 @@ where
                 has_valid_expected_index = true;
             }
             TAtomic::Null | TAtomic::Void => {
-                if !array_like_type.ignore_nullable_issues()
+                if !short_circuit_null
+                    && (!array_like_type.ignore_nullable_issues() || block_context.flags.inside_isset())
                     && (!in_assignment || block_context.flags.inside_reference())
                 {
                     // A reference write creates the missing entry as `null`; only a read sees ErrorType.
@@ -485,6 +533,14 @@ where
                                 .with_help("Ensure the variable holds an array before accessing it."),
                         );
                     }
+                } else if block_context.flags.inside_isset()
+                    && !in_assignment
+                    && matches!(
+                        atomic_var_type,
+                        TAtomic::Scalar(TScalar::Integer(_) | TScalar::Float(_) | TScalar::Bool(_))
+                    )
+                {
+                    value_type = Some(add_optional_union_type(get_null(), value_type.as_ref(), context.codebase));
                 }
 
                 has_valid_expected_index = true;
@@ -621,7 +677,11 @@ where
             }
 
             if is_array_like_nullsafe {
+                let value_can_be_null = value_type.can_be_null();
                 value_type = value_type.as_nullable();
+                if short_circuit_null && !value_can_be_null {
+                    value_type.set_nullsafe_null(true);
+                }
             }
 
             // Report warning for possibly undefined array keys when accessing union types
@@ -719,17 +779,18 @@ fn is_key_type_reachable_by_index<A>(context: &Context<'_, '_, A>, key_type: &TU
 where
     A: Arena,
 {
-    key_type.types.iter().any(|key_atomic| {
-        is_contained_by(
-            context.codebase,
-            &wrap_atomic(key_atomic.clone()),
-            index_type,
-            true,
-            false,
-            false,
-            &mut ComparisonResult::new(),
-        )
-    })
+    index_type.types.iter().any(TAtomic::is_mixed)
+        || key_type.types.iter().any(|key_atomic| {
+            is_contained_by(
+                context.codebase,
+                &wrap_atomic(key_atomic.clone()),
+                index_type,
+                true,
+                false,
+                false,
+                &mut ComparisonResult::new(),
+            )
+        })
 }
 
 pub(crate) fn handle_array_access_on_list<'ctx, A>(
@@ -838,19 +899,19 @@ where
                         IssueCode::UndefinedIntArrayIndex,
                         Issue::error(format!(
                             "Undefined list index `{}` accessed on `{}`.",
-                            index,
+                            val,
                             list.get_id()
                         ))
                         .with_annotation(
                             Annotation::primary(span)
-                                .with_message(format!("Key `{index}` does not exist."))
+                                .with_message(format!("Key `{val}` does not exist."))
                         )
                         .with_note(
                             "The analysis determined that this integer index is outside the defined bounds or known keys of the list."
                         )
                         .with_help(
                             format!(
-                                "Ensure the index `{index}` exists before accessing it, or adjust the list access logic."
+                                "Ensure the index `{val}` exists before accessing it, or adjust the list access logic."
                             )
                         ),
                     );
@@ -1374,7 +1435,7 @@ where
             *has_possibly_undefined = true;
         }
 
-        if (context.settings.strict_array_index_existence
+        if ((context.settings.strict_array_index_existence && (key_possibly_missing || !all_keys_known))
             || (key_possibly_missing
                 && (!has_value_parameter
                     || (!context.settings.allow_possibly_undefined_array_keys

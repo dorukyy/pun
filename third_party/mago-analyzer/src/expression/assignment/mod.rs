@@ -79,6 +79,7 @@ use crate::utils::expression::get_block_expression_id;
 use crate::utils::expression::get_expression_id;
 use crate::utils::expression::get_non_nullsafe_expression_id;
 use crate::utils::expression::get_root_expression_id;
+use crate::utils::expression::remembered_call_reads;
 use crate::utils::expression::variable::get_variables_referenced_in_expression;
 use crate::utils::misc::unwrap_expression;
 
@@ -675,8 +676,24 @@ where
 /// Forgets the remembered results of mutation-free method calls that a write to `target_expression` may change.
 pub(crate) fn forget_stable_method_results(block_context: &mut BlockContext<'_>, target_expression: &Expression<'_>) {
     if let Some(root) = get_root_expression_id(target_expression) {
-        let belongs_to_root =
-            |key: &Word| key.as_bytes().strip_prefix(root.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"->"));
+        // a write to a plain variable also forgets the calls that read it, or a variable bound to it by reference,
+        // as an argument or call it
+        let written: Vec<Word> = if matches!(target_expression, Expression::Variable(Variable::Direct(_))) {
+            let referenced = block_context.references_in_scope.get(&root).copied().unwrap_or(root);
+            let mut written = vec![root, referenced];
+            written.extend(
+                (block_context.references_in_scope.iter())
+                    .filter(|(_, target)| **target == root || **target == referenced)
+                    .map(|(reference, _)| *reference),
+            );
+            written
+        } else {
+            Vec::new()
+        };
+        let belongs_to_root = |key: &Word| {
+            key.as_bytes().strip_prefix(root.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"->"))
+                || written.iter().any(|variable| remembered_call_reads(key.as_bytes(), variable.as_bytes()))
+        };
 
         block_context.stable_method_call_assertions.retain(|key, _| !belongs_to_root(key));
         block_context.stable_method_calls.retain(|key| !belongs_to_root(key));
@@ -1014,6 +1031,8 @@ pub fn analyze_assignment_to_variable<'ctx, 'arena, A>(
             context.template_arguments.borrow_mut().collect_send(context.codebase, &variable_type, &assigned_type);
         }
 
+        let mut variable_type = variable_type;
+        variable_type.set_from_docblock(true);
         assigned_type = Rc::new(variable_type);
         from_docblock = true;
     }
@@ -1986,11 +2005,50 @@ fn ternary_assignment_conditions<'ctx, 'arena, A>(
     else {
         return;
     };
-    if then_type.has_mixed() || else_type.has_mixed() {
-        return;
-    }
     let codebase = context.codebase;
     let remainder = |arm: &TUnion, other: &TUnion| -> Option<TUnion> {
+        // TypeCombinator::remove(mixed, null) is `mixed~null`
+        if let [TAtomic::Mixed(mixed)] = arm.types.as_ref()
+            && other.is_null()
+        {
+            return Some(mixed.subtract(other, codebase));
+        }
+        if arm.has_mixed() || other.has_mixed() {
+            return None;
+        }
+        // TypeCombinator::remove() of the empty array from a possibly empty array that is not a shape: non-empty
+        if other.is_empty_array()
+            && let [TAtomic::Array(array)] = arm.types.as_ref()
+        {
+            let non_empty = match array {
+                TArray::List(list) if list.known_elements.is_none() && !list.element_type.is_never() => {
+                    let mut list = list.clone();
+                    list.non_empty = true;
+                    Some(TArray::List(list))
+                }
+                TArray::Keyed(keyed) if keyed.known_items.is_none() && keyed.parameters.is_some() => {
+                    Some(TArray::Keyed(keyed.clone().with_non_empty(true)))
+                }
+                _ => None,
+            };
+            if let Some(non_empty) = non_empty {
+                return Some(TUnion::from_atomic(TAtomic::Array(non_empty)));
+            }
+        }
+        // TypeCombinator::remove() of `''` from a string that may be empty: `non-empty-string` (`$n = is_array($s) ?
+        // $s['name'] : ''` then `$n !== ''` proves `$s` an array)
+        if let [TAtomic::Scalar(TScalar::String(string))] = arm.types.as_ref()
+            && string.get_known_literal_value().is_none()
+            && !string.is_non_empty
+            && !other.types.is_empty()
+            && other.types.iter().all(|atomic| {
+                matches!(atomic, TAtomic::Scalar(TScalar::String(other)) if other.get_known_literal_value() == Some(b""))
+            })
+        {
+            let mut non_empty = *string;
+            non_empty.is_non_empty = true;
+            return Some(TUnion::from_atomic(TAtomic::Scalar(TScalar::String(non_empty))));
+        }
         let mut left = arm.types.iter().filter(|atomic| {
             !union_comparator::is_contained_by(
                 codebase,
