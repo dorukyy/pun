@@ -196,16 +196,36 @@ pub(super) fn state(program: &Program) -> State {
     state
 }
 
+/// The guard of a named property fetch on a variable or on a chain of them (`$meta->range->start`), keyed as
+/// `has_fetch_type()` looks it up.
 fn fetch_guard(e: &Expression) -> Option<Guard> {
     let Expression::Access(Access::Property(p)) = unparen(e) else {
         return None;
     };
-    let (Expression::Variable(Variable::Direct(v)), ClassLikeMemberSelector::Identifier(id)) =
-        (unparen(p.object), &p.property)
-    else {
+    let ClassLikeMemberSelector::Identifier(id) = &p.property else {
         return None;
     };
-    Some(var_guard(v.name, id.value))
+    Some(var_guard(object_key(p.object)?.as_bytes(), id.value))
+}
+
+/// The key of a variable or a chain of named property fetches on one (`$queued->job`), as `fetch_guard()` writes it.
+fn object_key(e: &Expression) -> Option<String> {
+    match unparen(e) {
+        Expression::Variable(Variable::Direct(v)) => {
+            Some(String::from_utf8_lossy(v.name).into_owned())
+        }
+        Expression::Access(Access::Property(p)) => {
+            let ClassLikeMemberSelector::Identifier(id) = &p.property else {
+                return None;
+            };
+            Some(format!(
+                "{}->{}",
+                object_key(p.object)?,
+                String::from_utf8_lossy(id.value)
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn var_guard(var: &[u8], name: &[u8]) -> Guard {
@@ -265,6 +285,24 @@ pub(super) fn narrowed(
             }
             if let Some(first) = f.argument_list.arguments.first() {
                 narrowed(first.value(), truthy, resolve, out);
+                // TypeSpecifier::create() specifies the left side of `$x ?? null` when the checked type rejects the
+                // `null` in the context (`is_string($o->name ?? null)` is true) or accepts it (`is_null()` is false)
+                if let Expression::Binary(b) = unparen(first.value())
+                    && b.operator.is_null_coalesce()
+                    && matches!(unparen(b.rhs), Expression::Literal(Literal::Null(_)))
+                    && let Expression::Identifier(id) = f.function
+                {
+                    let function = match id {
+                        Identifier::Local(l) => String::from_utf8_lossy(l.value).into_owned(),
+                        _ => resolve(id),
+                    };
+                    let is_null = function
+                        .trim_start_matches('\\')
+                        .eq_ignore_ascii_case("is_null");
+                    if truthy != is_null {
+                        narrowed(b.lhs, truthy, resolve, out);
+                    }
+                }
             }
         }
         _ => {}
@@ -369,14 +407,13 @@ fn property_exists(f: &FunctionCall, resolve: &dyn Fn(&Identifier) -> String) ->
     };
     let name = String::from_utf8_lossy(s.value?).into_owned();
     match unparen(object.value()) {
-        Expression::Variable(Variable::Direct(v)) => Some(var_guard(v.name, name.as_bytes())),
         Expression::Access(Access::ClassConstant(cc)) => match &cc.constant {
             ClassLikeConstantSelector::Identifier(c) if c.value.eq_ignore_ascii_case(b"class") => {
                 Some(exists_key(&class_key(cc.class, resolve)?, &name))
             }
             _ => None,
         },
-        _ => None,
+        object => Some(var_guard(object_key(object)?.as_bytes(), name.as_bytes())),
     }
 }
 
@@ -442,12 +479,10 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn has_fetch_type(&self, object: &Expression, name: &str) -> bool {
-        match unparen(object) {
-            Expression::Variable(Variable::Direct(v)) => {
-                self.guards.contains(&var_guard(v.name, name.as_bytes()))
-            }
-            _ => false,
-        }
+        object_key(object).is_some_and(|object| {
+            self.guards
+                .contains(&var_guard(object.as_bytes(), name.as_bytes()))
+        })
     }
 }
 
@@ -497,6 +532,10 @@ pub(super) fn read(c: &mut Checker, p: &PropertyAccess) {
         );
     }
     if c.property_access.assigned.contains(&key(p.span())) {
+        // AccessPropertiesCheck reports an unknown class before it skips a fetch being assigned
+        if this_name(p).is_none() {
+            super::types::property_fetch(c, p.span(), p.object, &p.property, false, None);
+        }
         return;
     }
     check(c, p, false);
@@ -636,7 +675,7 @@ fn is_universal_object_crate(c: &Checker, k: &ClassLikeMetadata) -> bool {
 fn check(c: &mut Checker, p: &PropertyAccess, write: bool) {
     let Some(name) = this_name(p) else {
         let allowed = !write && c.property_access.allowed.contains(&key(p.span()));
-        super::types::property_fetch(c, p.span(), p.object, &p.property, false, allowed);
+        super::types::property_fetch(c, p.span(), p.object, &p.property, false, Some(allowed));
         return;
     };
     if !c.property_access.this.last().unwrap_or(false) {
@@ -743,7 +782,7 @@ pub(super) fn null_safe_read(c: &mut Checker, p: &NullSafePropertyAccess) {
         );
     }
     let allowed = c.property_access.allowed.contains(&key(p.span()));
-    super::types::property_fetch(c, p.span(), p.object, &p.property, true, allowed);
+    super::types::property_fetch(c, p.span(), p.object, &p.property, true, Some(allowed));
 }
 
 pub(super) fn static_read(c: &mut Checker, p: &StaticPropertyAccess) {

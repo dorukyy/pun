@@ -27,6 +27,11 @@ fn has_required_known_entry(array: &TArray) -> bool {
 
 fn key_and_value_types(array: &TArray) -> (Option<Cow<'_, TUnion>>, Cow<'_, TUnion>) {
     match array {
+        // Pun: a sealed list (`array{T}`) has only its known keys, which are compared one by one, as for a keyed
+        // array without parameters; `int<0, max>` would keep `array{T}` out of `array<0, T>`
+        TArray::List(list) if list.element_type.is_never() && list.known_elements.is_some() => {
+            (None, Cow::Borrowed(list.element_type.as_ref()))
+        }
         TArray::List(list) => (
             Some(Cow::Owned(wrap_atomic(TAtomic::Scalar(TScalar::Integer(TInteger::non_negative()))))),
             Cow::Borrowed(list.element_type.as_ref()),
@@ -150,12 +155,10 @@ pub(crate) fn is_array_contained_by_array(
                     return false;
                 }
 
-                if !union_comparator::is_contained_by(
+                if !entry_is_contained_by(
                     codebase,
                     input_item_value_type,
                     container_item_value_type,
-                    false,
-                    false,
                     inside_assertion,
                     atomic_comparison_result,
                 ) {
@@ -170,12 +173,10 @@ pub(crate) fn is_array_contained_by_array(
                     false,
                     inside_assertion,
                     atomic_comparison_result,
-                ) || !union_comparator::is_contained_by(
+                ) || !entry_is_contained_by(
                     codebase,
                     input_item_value_type,
                     cv_type,
-                    false,
-                    false,
                     inside_assertion,
                     atomic_comparison_result,
                 ) {
@@ -215,12 +216,10 @@ pub(crate) fn is_array_contained_by_array(
                         return false;
                     }
 
-                    if !union_comparator::is_contained_by(
+                    if !entry_is_contained_by(
                         codebase,
                         &input_value_type,
                         container_item_value_type,
-                        false,
-                        false,
                         inside_assertion,
                         atomic_comparison_result,
                     ) {
@@ -229,12 +228,19 @@ pub(crate) fn is_array_contained_by_array(
                 }
             } else if !input_has_key
                 && !input_value_type.is_never()
-                && !union_comparator::is_contained_by(
+                && input_key_type.as_ref().is_none_or(|key_type| {
+                    union_comparator::can_expression_types_be_identical(
+                        codebase,
+                        &container_key.to_union(),
+                        key_type,
+                        false,
+                        false,
+                    )
+                })
+                && !entry_is_contained_by(
                     codebase,
                     &input_value_type,
                     container_item_value_type,
-                    false,
-                    false,
                     inside_assertion,
                     atomic_comparison_result,
                 )
@@ -259,15 +265,31 @@ pub(crate) fn is_array_contained_by_array(
     }
 
     input_value_type.is_never()
-        || union_comparator::is_contained_by(
+        || entry_is_contained_by(
             codebase,
             &input_value_type,
             &container_value_type,
-            false,
-            input_value_type.ignore_falsable_issues(),
             inside_assertion,
             atomic_comparison_result,
         )
+}
+
+fn entry_is_contained_by(
+    codebase: &CodebaseMetadata,
+    input: &TUnion,
+    container: &TUnion,
+    inside_assertion: bool,
+    result: &mut ComparisonResult,
+) -> bool {
+    union_comparator::is_contained_by(
+        codebase,
+        input,
+        container,
+        input.ignore_nullable_issues() && !input.is_null(),
+        input.ignore_falsable_issues() && !input.is_false(),
+        inside_assertion,
+        result,
+    )
 }
 
 #[cfg(test)]

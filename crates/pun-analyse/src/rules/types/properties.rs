@@ -195,7 +195,12 @@ pub(in super::super) fn with_args(t: &Type, scope: &str, names: &[String], args:
             .iter()
             .position(|n| *n == tpl.name)
             .and_then(|i| args.get(i))
-            .cloned()
+            // a call-site variance (`Items<covariant Animal>`) belongs to the receiver's type argument, not to the
+            // member's type it fills in: TemplateTypeHelper::resolveTemplateTypes() gives the type itself
+            .map(|a| match a {
+                Type::Projection(_, inner) => (**inner).clone(),
+                a => a.clone(),
+            })
             .unwrap_or_else(|| t.clone()),
         _ => t.traverse(&|i| with_args(i, scope, names, args)),
     }
@@ -380,10 +385,25 @@ fn find_on<'a>(
             Some((declaring, native)) => {
                 overlay_write_type(c, f, declaring, native, meta, readable)
             }
-            None => readable,
+            // AnnotationPropertyReflection::getWritableType(): a `@property-write` tag beside a `@property-read` one
+            None => (meta.write_type_metadata.as_ref())
+                .map_or(readable, |t| c.to_phpstan(&t.type_union)),
         }
     } else {
         declared::property_of(c, declaring, meta, &f.name[1..])
+    };
+    // PHPStan resolves a trait's property in the class using the trait, with the trait's templates as its `@use`
+    // tag gives them.
+    let (ty, scoped) = match importer.flatten() {
+        Some(importer) if !magic => {
+            let (names, args): (Vec<String>, Vec<Type>) =
+                declared::trait_templates(c, declaring, importer)
+                    .into_iter()
+                    .unzip();
+            let scope = format!("class {}", declared::original_name(declaring));
+            (with_args(&ty, &scope, &names, &args), importer)
+        }
+        _ => (ty, declaring),
     };
     let mut display = c.display(importer.flatten().unwrap_or(declaring));
     let receiver_args = match &holder {
@@ -397,15 +417,15 @@ fn find_on<'a>(
         _ => None,
     };
     let ty = if let Some(args) = receiver_args {
-        let scope = c.reflected_name(declaring.name.as_bytes());
-        let args = if class.name == declaring.name {
+        let scope = c.reflected_name(scoped.name.as_bytes());
+        let args = if class.name == scoped.name {
             args
         } else {
             pun_phpstan::symbols::lookup(&c.reflected_name(class.name.as_bytes()))
                 .and_then(|k| ancestor_args(&k, &scope, &args))
                 .unwrap_or_default()
         };
-        let templates = declared::class_templates(c, declaring);
+        let templates = declared::class_templates(c, scoped);
         let args: Vec<_> = templates
             .iter()
             .enumerate()

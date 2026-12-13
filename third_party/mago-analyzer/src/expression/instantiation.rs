@@ -348,7 +348,11 @@ where
                     requested_name: constructor_id.get_method_name(),
                     declaring_method_id: Some(constructor_declraing_id),
                     class_like_metadata: metadata,
-                    class_type: StaticClassType::Exact(metadata.original_name),
+                    class_type: if classname.is_static() && !metadata.flags.is_final() {
+                        StaticClassType::Name(metadata.original_name)
+                    } else {
+                        StaticClassType::Exact(metadata.original_name)
+                    },
                     declaring_object_type: None,
                 }),
                 span: instantiation_span,
@@ -640,7 +644,7 @@ where
         name: metadata.original_name,
         type_parameters: type_parameters.map(Vec::into_boxed_slice),
         variances: None,
-        is_static: classname.is_static() || matches!(classname.origin, ResolutionOrigin::Object { is_this: true }),
+        is_static: classname.is_static() || matches!(classname.origin, ResolutionOrigin::Object { is_this: true, .. }),
         is_this: false,
         is_exact: metadata.kind.is_class()
             && !metadata.flags.is_abstract()

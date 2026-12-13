@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use mago_allocator::Arena;
+use mago_codex::reference::ReferenceOrigin;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::object::named::TNamedObject;
@@ -106,7 +109,12 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Binary<'arena> {
                     }
                 }
 
-                artifacts.set_expression_type(self, compute_instanceof_type(self, context, block_context, artifacts));
+                let from_docblock =
+                    artifacts.get_expression_type(self.lhs).is_some_and(|lhs_type| lhs_type.from_docblock());
+                artifacts.set_expression_type(
+                    self,
+                    compute_instanceof_type(self, context, block_context, artifacts).with_from_docblock(from_docblock),
+                );
 
                 Ok(())
             }
@@ -128,6 +136,20 @@ where
     };
 
     if lhs_type.is_mixed() {
+        return get_bool();
+    }
+
+    // Pun: InstanceofHandler: in a trait, an expression whose type holds `$this` gives `bool`, so the check is not
+    // constant for one using class (TypeUtils::findThisType() looks through unions and intersections)
+    if let ReferenceOrigin::Symbol((declaring, _)) = block_context.scope.get_reference_origin()
+        && context.codebase.get_class_like(declaring.as_bytes()).is_some_and(|k| k.kind.is_trait())
+        && lhs_type.types.iter().any(|atomic| {
+            matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.is_this
+                || named.intersection_types.iter().flat_map(|types| types.iter()).any(|inner| {
+                    matches!(inner, TAtomic::Object(TObject::Named(inner)) if inner.is_this)
+                }))
+        })
+    {
         return get_bool();
     }
 
@@ -181,7 +203,33 @@ where
         return get_true();
     }
 
-    if !union_comparator::can_expression_types_be_identical(context.codebase, lhs_type, &target_type, true, false) {
+    let target_is_generic = context
+        .codebase
+        .get_class_like(class_name.as_bytes())
+        .is_some_and(|metadata| !metadata.template_types.is_empty());
+    let lhs_type = if target_is_generic
+        && lhs_type
+            .types
+            .iter()
+            .any(|atomic| matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.type_parameters.is_some()))
+    {
+        Cow::Owned(TUnion::from_vec(
+            lhs_type
+                .types
+                .iter()
+                .map(|atomic| match atomic {
+                    TAtomic::Object(TObject::Named(named)) => {
+                        TAtomic::Object(TObject::Named(named.clone().with_type_parameters(None)))
+                    }
+                    other => other.clone(),
+                })
+                .collect(),
+        ))
+    } else {
+        Cow::Borrowed(lhs_type.as_ref())
+    };
+
+    if !union_comparator::can_expression_types_be_identical(context.codebase, &lhs_type, &target_type, true, false) {
         get_false()
     } else {
         get_bool()

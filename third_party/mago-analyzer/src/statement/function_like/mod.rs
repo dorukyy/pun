@@ -292,8 +292,14 @@ where
             effective_return,
             true,
         );
-        let expanded_native =
-            expand_type_metadata(context, block_context, &mut artifacts, function_like_metadata, native_return);
+        let expanded_native = expand_type_metadata_with(
+            context,
+            block_context,
+            &mut artifacts,
+            function_like_metadata,
+            native_return,
+            true,
+        );
 
         let mut docblock_atomics = Vec::with_capacity(expanded_docblock.types.len());
         flatten_template_conditionals(context.codebase, &expanded_docblock, &mut docblock_atomics);
@@ -410,7 +416,21 @@ where
                 let value_type =
                     artifacts.get_rc_expression_type(value).cloned().unwrap_or_else(|| Rc::new(get_mixed()));
 
+                let returns = artifacts.inferred_return_types.len();
                 handle_return_value(context, block_context, &mut artifacts, Some(value), value_type, value.span());
+
+                // ClosureTypeResolver: an arrow function returns its body's getKeepVoidType(), so a void call keeps
+                // `void` where handle_return_value() records `null`. ExpressionResult::getKeepVoidType() keeps the
+                // raw type only when it has an actual void arm, not for a raw `mixed`.
+                if artifacts.inferred_return_types.len() > returns
+                    && let Some(keep_void) = artifacts
+                        .get_keep_void_expression_type(value)
+                        .filter(|keep_void| keep_void.types.iter().any(TAtomic::is_void))
+                        .cloned()
+                    && let Some(last) = artifacts.inferred_return_types.last_mut()
+                {
+                    *last = Rc::new(keep_void);
+                }
             }
         }
     }
@@ -557,6 +577,7 @@ where
         let declared_parameter_type = if let Some(parameter_type) = parameter_metadata.get_type_metadata() {
             let mut effective_type =
                 expand_type_metadata(context, block_context, artifacts, function_like_metadata, parameter_type);
+            let mut narrows_native_type = parameter_type.from_docblock;
 
             if parameter_type.from_docblock
                 && !parameter_type.inferred
@@ -564,6 +585,8 @@ where
             {
                 let expanded_native =
                     expand_type_metadata(context, block_context, artifacts, function_like_metadata, native_type);
+
+                narrows_native_type = effective_type != expanded_native;
 
                 let is_compatible = union_comparator::is_contained_by_with_erased_template_arguments(
                     context.codebase,
@@ -697,10 +720,11 @@ where
                             }
                         }
                     }
+                    narrows_native_type = effective_type != expanded_native;
                 }
             }
 
-            effective_type
+            effective_type.with_from_docblock(narrows_native_type)
         } else if let Some(inherited) = trait_context_parameter_type(context, block_context, function_like_metadata, i) {
             add_symbol_references(&inherited, &block_context.scope, artifacts);
             expand_type_union(context, block_context, function_like_metadata, &inherited, false, false)
@@ -793,14 +817,14 @@ where
                 .map(|type_metadata| {
                     expand_type_metadata(context, block_context, artifacts, function_like_metadata, type_metadata)
                 })
-                .unwrap_or_else(|| final_parameter_type.clone());
+                .or_else(|| parameter_metadata.get_type_metadata().is_some().then(|| final_parameter_type.clone()));
 
             block_context.by_reference_constraints.insert(
                 parameter_variable_str,
                 ReferenceConstraint::new(
                     parameter_metadata.span,
                     ReferenceConstraintSource::Parameter,
-                    Some(Rc::new(constraint_type)),
+                    constraint_type.map(Rc::new),
                 ),
             );
         }
@@ -849,7 +873,7 @@ where
         // the body's variable is an array only for a natively variadic parameter, not for a PHPDoc `...$name`
         let final_parameter_type = if parameter_node.is_variadic() {
             if function_like_metadata.flags.forbids_named_arguments() {
-                get_list(final_parameter_type)
+                get_list(final_parameter_type).with_from_docblock(true)
             } else {
                 // MutatingScope::enterFunctionLike(): a variadic that named arguments can fill is
                 // `array<int<0, max>|string, T>`
@@ -1020,7 +1044,7 @@ fn expand_type_metadata_with<'ctx, A>(
     artifacts: &mut AnalysisArtifacts,
     function_like_metadata: &FunctionLikeMetadata,
     type_metadata: &TypeMetadata,
-    preserve_template_conditionals: bool,
+    signature_check: bool,
 ) -> TUnion
 where
     A: Arena,
@@ -1033,7 +1057,7 @@ where
         function_like_metadata,
         &type_metadata.type_union,
         false,
-        preserve_template_conditionals,
+        signature_check,
     )
 }
 
@@ -1043,7 +1067,7 @@ fn expand_type_union<A: Arena>(
     function_like_metadata: &FunctionLikeMetadata,
     union: &TUnion,
     preserve_parameter_dependencies: bool,
-    preserve_template_conditionals: bool,
+    signature_check: bool,
 ) -> TUnion {
     let mut signature_union = union.clone();
 
@@ -1059,13 +1083,13 @@ fn expand_type_union<A: Arena>(
             } else {
                 StaticClassType::None
             },
-            function_is_final: if let Some(method_metadata) = &function_like_metadata.method_metadata {
-                method_metadata.is_final
-            } else {
-                false
-            },
+            function_is_final: !signature_check
+                && function_like_metadata
+                    .method_metadata
+                    .as_ref()
+                    .is_some_and(|method_metadata| method_metadata.is_final),
             preserve_parameter_dependencies,
-            preserve_template_conditionals,
+            preserve_template_conditionals: signature_check,
             ..Default::default()
         },
     );
@@ -1237,7 +1261,7 @@ where
             continue;
         }
 
-        let mut property_type = resolution.declared_type_borrowed(context.codebase);
+        let (mut property_type, from_docblock) = resolution.declared_type_borrowed(context.codebase);
 
         let property_name_bytes = property_name.as_bytes();
         let raw_property_name = property_name_bytes.trim_prefix(b"$");
@@ -1277,7 +1301,7 @@ where
             },
         );
 
-        let property_type = Rc::new(property_type);
+        let property_type = Rc::new(property_type.with_from_docblock(from_docblock));
         if !block_context.scope.is_static() || property_metadata.flags.is_static() {
             block_context.locals.entry(expression_id).or_insert_with(|| Rc::clone(&property_type));
         }

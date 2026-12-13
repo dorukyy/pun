@@ -72,6 +72,36 @@ pub fn reconcile<A>(
 where
     A: Arena,
 {
+    let from_docblock = existing_var_type.is_some_and(TUnion::from_docblock);
+    let previous = std::mem::replace(&mut context.reconciling_docblock_type, from_docblock);
+    let mut result =
+        reconcile_existing(context, assertion, existing_var_type, key, inside_loop, span, can_report_issues, negated);
+    context.reconciling_docblock_type = previous;
+
+    let determined_by_assertion =
+        matches!(assertion, Assertion::IsType(_) | Assertion::IsIdentical(_) | Assertion::IsEqual(_))
+            && assertion
+                .get_type()
+                .is_some_and(|asserted| matches!(result.types.as_ref(), [atomic] if atomic == asserted));
+
+    result.set_from_docblock(from_docblock && !determined_by_assertion);
+
+    result
+}
+
+fn reconcile_existing<A>(
+    context: &mut Context<'_, '_, A>,
+    assertion: &Assertion,
+    existing_var_type: Option<&TUnion>,
+    key: Option<&[u8]>,
+    inside_loop: bool,
+    span: Option<&Span>,
+    can_report_issues: bool,
+    negated: bool,
+) -> TUnion
+where
+    A: Arena,
+{
     let codebase = context.codebase;
     let is_negation = assertion.is_negation();
 
@@ -494,6 +524,7 @@ where
     Some(TAtomic::Object(TObject::WithProperties(TObjectWithProperties {
         known_properties,
         sealed: first.sealed || second.sealed,
+        template_keys: Default::default(),
     })))
 }
 
@@ -504,10 +535,68 @@ where
     let first_name = first.get_name();
     let second_name = second.get_name();
 
-    (context.codebase.interface_exists(first_name.as_bytes())
-        && context.codebase.is_inheritable(second_name.as_bytes()))
-        || (context.codebase.interface_exists(second_name.as_bytes())
-            && context.codebase.is_inheritable(first_name.as_bytes()))
+    let only_enums_implement = |name: Word| {
+        name.as_bytes().eq_ignore_ascii_case(b"UnitEnum") || name.as_bytes().eq_ignore_ascii_case(b"BackedEnum")
+    };
+
+    if (only_enums_implement(first_name) && context.codebase.class_exists(second_name.as_bytes()))
+        || (only_enums_implement(second_name) && context.codebase.class_exists(first_name.as_bytes()))
+    {
+        return false;
+    }
+
+    let is_interface_or_trait = |name: Word| {
+        context.codebase.interface_exists(name.as_bytes()) || context.codebase.trait_exists(name.as_bytes())
+    };
+
+    (is_interface_or_trait(first_name) && context.codebase.is_inheritable(second_name.as_bytes()))
+        || (is_interface_or_trait(second_name) && context.codebase.is_inheritable(first_name.as_bytes()))
+        || ((context.codebase.is_instance_of(first_name.as_bytes(), second_name.as_bytes())
+            || context.codebase.is_instance_of(second_name.as_bytes(), first_name.as_bytes()))
+            && can_expression_types_be_identical(
+                context.codebase,
+                &TUnion::from_atomic(TAtomic::Object(TObject::Named(first.clone()))),
+                &TUnion::from_atomic(TAtomic::Object(TObject::Named(second.clone()))),
+                true,
+                false,
+            ))
+}
+
+/// Pun: whether `child` is an instance of `parent` for `CodebaseMetadata::is_instance_of()` only through its
+/// `require_extends` / `require_implements`, not through its real ancestry.
+fn only_required_by(codebase: &CodebaseMetadata, child: &TNamedObject, parent: &TNamedObject) -> bool {
+    let parent_name = mago_word::ascii_lowercase_word(parent.name.as_bytes());
+    let Some(metadata) = codebase.get_class_like(child.name.as_bytes()) else {
+        return false;
+    };
+    (metadata.require_extends.contains(&parent_name) || metadata.require_implements.contains(&parent_name))
+        && metadata.name != parent_name
+        && !metadata.all_parent_classes.contains(&parent_name)
+        && !metadata.all_parent_interfaces.contains(&parent_name)
+        && !metadata.used_traits.contains(&parent_name)
+}
+
+/// Pun: whether `sub` (a plain object, or a class string of one) is contained by the intersection `sup` only because
+/// `sub` requires a member of `sup`, so `Seoable` (`@phpstan-require-extends Model`) narrowing `Model&Seoable` stays
+/// `Model&Seoable` instead of dropping the model.
+fn contained_only_through_requirement(codebase: &CodebaseMetadata, sub: &TAtomic, sup: &TAtomic) -> bool {
+    match (sub, sup) {
+        (
+            TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { constraint: sub, .. })),
+            TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { constraint: sup, .. })),
+        ) => contained_only_through_requirement(codebase, sub, sup),
+        (TAtomic::Object(TObject::Named(sub)), TAtomic::Object(TObject::Named(sup))) => {
+            let Some(members) = sup.intersection_types.as_deref() else {
+                return false;
+            };
+            sub.intersection_types.is_none()
+                && (only_required_by(codebase, sub, sup)
+                    || members.iter().any(
+                        |member| matches!(member, TAtomic::Object(TObject::Named(member)) if only_required_by(codebase, sub, member)),
+                    ))
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn intersect_atomic_with_atomic<A>(
@@ -549,6 +638,41 @@ where
         second_type
     };
 
+    // Pun: `@phpstan-require-extends` / `@phpstan-require-implements` make no subtype in PHPStan (ObjectType's
+    // isSuperTypeOf() reads the real ancestry), so a class narrowed by an interface that only requires it is their
+    // intersection, `Model&Seoable`, not the interface alone.
+    if let (TAtomic::Object(TObject::Named(first_object)), TAtomic::Object(TObject::Named(second_object))) =
+        (first_type, second_type)
+        && first_object.intersection_types.is_none()
+        && second_object.intersection_types.is_none()
+        && (only_required_by(context.codebase, second_object, first_object)
+            || only_required_by(context.codebase, first_object, second_object))
+    {
+        let mut intersection = first_type.clone();
+        intersection.add_intersection_type(second_type.clone());
+
+        return Some(intersection);
+    }
+
+    // Pun: the same for class strings, so `class-string<Model>` narrowed by `is_a($class, Commentable::class, true)`
+    // is `class-string<Model&Commentable>`.
+    if let (
+        TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { kind, constraint })),
+        TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::OfType { constraint: other_constraint, .. })),
+    ) = (first_type, second_type)
+        && let (TAtomic::Object(TObject::Named(first_object)), TAtomic::Object(TObject::Named(second_object))) =
+            (constraint.as_ref(), other_constraint.as_ref())
+        && first_object.intersection_types.is_none()
+        && second_object.intersection_types.is_none()
+        && (only_required_by(context.codebase, second_object, first_object)
+            || only_required_by(context.codebase, first_object, second_object))
+    {
+        let mut intersection = constraint.as_ref().clone();
+        intersection.add_intersection_type(other_constraint.as_ref().clone());
+
+        return Some(TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::of_type(*kind, intersection))));
+    }
+
     // Pun: `$this` and `static` narrowed by their own class or an ancestor stay `$this` and `static`, as in PHPStan.
     // Mago 1.61 asserts `instanceof self` as the plain class, which the check below also finds containing `$this`.
     if let (TAtomic::Object(TObject::Named(first_object)), TAtomic::Object(TObject::Named(second_object))) =
@@ -584,17 +708,12 @@ where
         true,
         &mut atomic_comparison_results,
     ) && !atomic_comparison_results.is_only_accepted
+        && !contained_only_through_requirement(context.codebase, second_type, first_type)
     {
-        let second_type = if let Some(replacement) = atomic_comparison_results.replacement_atomic_type {
-            replacement
-        } else {
-            second_type.clone()
-        };
-
         return intersect_contained_atomic_with_another(
             context,
             first_type,
-            &second_type,
+            second_type,
             atomic_comparison_results.type_coerced.unwrap_or(false),
         );
     }
@@ -608,16 +727,10 @@ where
         &mut atomic_comparison_results,
     ) && !atomic_comparison_results.is_only_accepted
     {
-        let type_1_atomic = if let Some(replacement) = atomic_comparison_results.replacement_atomic_type {
-            replacement
-        } else {
-            first_type.clone()
-        };
-
         return intersect_contained_atomic_with_another(
             context,
             second_type,
-            &type_1_atomic,
+            first_type,
             atomic_comparison_results.type_coerced.unwrap_or(false),
         );
     }
@@ -760,6 +873,35 @@ where
                 TAtomic::Array(TArray::List(shape_list)) => intersect_list_arrays(context, &shape_list, list),
                 empty_array => Some(empty_array),
             };
+        }
+        (TAtomic::Array(TArray::Keyed(keyed)), TAtomic::Array(TArray::List(list)))
+        | (TAtomic::Array(TArray::List(list)), TAtomic::Array(TArray::Keyed(keyed)))
+            if !keyed.non_empty
+                && !list.non_empty
+                && keyed.known_items.is_none()
+                && keyed.parameters.as_ref().is_some_and(|(key, _)| !key.has_int() && !key.has_mixed()) =>
+        {
+            return Some(TAtomic::Array(TArray::Keyed(TKeyedArray::new())));
+        }
+        (TAtomic::Array(TArray::Keyed(keyed)), TAtomic::Array(TArray::List(list)))
+        | (TAtomic::Array(TArray::List(list)), TAtomic::Array(TArray::Keyed(keyed)))
+            if keyed.known_items.is_none()
+                && list.known_elements.is_none()
+                && keyed
+                    .parameters
+                    .as_ref()
+                    .is_some_and(|(key, _)| key.has_int() || key.has_array_key() || key.has_mixed()) =>
+        {
+            let (_, value) = keyed.parameters.as_ref()?;
+            let element_type = intersect_union_with_union(context, value, &list.element_type)?;
+
+            return Some(TAtomic::Array(TArray::List(TList {
+                element_type: Arc::new(element_type),
+                known_elements: None,
+                known_count: list.known_count,
+                non_empty: keyed.non_empty || list.non_empty,
+                callable: list.callable.clone(),
+            })));
         }
         (TAtomic::GenericParameter(TGenericParameter { constraint, .. }), TAtomic::Object(TObject::Named(_))) => {
             let new_as = intersect_union_with_atomic(context, constraint, second_type);
@@ -1139,17 +1281,18 @@ where
             None
         }
         _ => {
+            let non_empty = first_list.non_empty || second_list.non_empty;
             if let Some(element_type) = element_type {
                 return Some(TAtomic::Array(TArray::List(TList {
                     callable,
                     known_elements: None,
                     element_type: Arc::new(element_type),
-                    non_empty: true,
+                    non_empty,
                     known_count: None,
                 })));
             }
 
-            None
+            (!non_empty).then(|| TAtomic::Array(TArray::Keyed(TKeyedArray::new())))
         }
     }
 }
@@ -1167,6 +1310,7 @@ where
         (Some(first), Some(second)) => Some(Arc::new(intersect_atomic_with_atomic(context, first, second)?)),
         (first, second) => first.clone().or_else(|| second.clone()),
     };
+    let non_empty = first_keyed_array.non_empty || second_keyed_array.non_empty;
     let parameters = match (&first_keyed_array.parameters, &second_keyed_array.parameters) {
         (Some(first_parameters), Some(second_parameters)) => {
             let key = intersect_union_with_union(context, &first_parameters.0, &second_parameters.0);
@@ -1174,6 +1318,9 @@ where
 
             if let (Some(key), Some(value)) = (key, value) {
                 Some((Arc::new(key), Arc::new(value)))
+            } else if !non_empty && first_keyed_array.known_items.is_none() && second_keyed_array.known_items.is_none()
+            {
+                return Some(TAtomic::Array(TArray::Keyed(TKeyedArray::new())));
             } else {
                 return None;
             }
@@ -1208,7 +1355,7 @@ where
                 callable,
                 known_items: Some(intersected_items.into()),
                 parameters,
-                non_empty: true,
+                non_empty,
                 known_non_list,
             })))
         }
@@ -1227,7 +1374,7 @@ where
                 callable,
                 known_items: Some(second_known_items),
                 parameters,
-                non_empty: true,
+                non_empty,
                 known_non_list,
             })))
         }
@@ -1246,7 +1393,7 @@ where
                 callable,
                 known_items: Some(first_known_items),
                 parameters,
-                non_empty: true,
+                non_empty,
                 known_non_list,
             })))
         }
@@ -1254,7 +1401,7 @@ where
             callable,
             known_items: None,
             parameters,
-            non_empty: true,
+            non_empty,
             known_non_list,
         }))),
     }
@@ -1693,6 +1840,36 @@ where
             }
             TAtomic::Null if is_loose_equality && assertion_str_val.is_empty() => {
                 acceptable_types.push(existing_var_atomic_type.clone());
+            }
+            TAtomic::Scalar(TScalar::ClassLikeString(TClassLikeString::Literal { value })) => {
+                if value.as_bytes() == assertion_str_val {
+                    acceptable_types.push(existing_var_atomic_type.clone());
+                } else {
+                    did_remove_type = true;
+                }
+            }
+            TAtomic::Scalar(TScalar::ClassLikeString(_)) => {
+                if !context.codebase.class_like_exists(assertion_str_val) {
+                    acceptable_types.push(literal_asserted_type.clone());
+                    continue;
+                }
+
+                let narrowed = handle_literal_equality_with_class_string(
+                    context,
+                    assertion,
+                    word(assertion_str_val),
+                    &TUnion::from_atomic(existing_var_atomic_type.clone()),
+                    None,
+                    old_var_type_atom,
+                    None,
+                    negated,
+                );
+
+                if narrowed.is_never() {
+                    did_remove_type = true;
+                } else {
+                    acceptable_types.extend(narrowed.types.iter().cloned());
+                }
             }
             TAtomic::GenericParameter(generic_parameter) => {
                 did_remove_type = true;

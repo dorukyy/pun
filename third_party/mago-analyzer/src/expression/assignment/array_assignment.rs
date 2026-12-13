@@ -54,8 +54,8 @@ use crate::expression::assignment::static_property_assignment;
 use crate::utils::expression::array::ArrayTarget;
 use crate::utils::expression::array::get_array_target_type_given_index;
 use crate::utils::expression::get_block_expression_id;
-use crate::utils::expression::get_index_id;
 use crate::utils::expression::get_root_expression_id;
+use crate::utils::expression::get_index_id;
 
 pub(crate) fn analyze<'ctx, 'arena, A>(
     context: &mut Context<'ctx, 'arena, A>,
@@ -117,7 +117,7 @@ where
     });
 
     let key_values = index_type.as_deref().map(get_index_literal_types).unwrap_or_default();
-    let definite = writes_every_key(block_context, &key_values, current_index);
+    let definite = writes_every_key(block_context, &key_values, current_index, &root_array_type);
 
     let mut root_array_type = Rc::unwrap_or_clone(root_array_type);
     // AssignHandler::produceArrayDimFetchAssignValueToWrite(): a container that is neither mixed nor an array is
@@ -166,6 +166,10 @@ where
             },
             initializes_marker,
         )?;
+
+        if !root_is_array_access_object {
+            property_assignment::record_initialization(block_context, property_access);
+        }
     } else if let Expression::Access(Access::StaticProperty(property_access)) = &root_array_expression
         && root_is_array
     {
@@ -206,6 +210,7 @@ where
         // conditional holders for this root and its descendants, not other locals.
         block_context.invalidate_variable_certainty(*root_var_id);
         block_context.locals.insert(*root_var_id, Rc::clone(&root_array_type));
+        block_context.forget_in_array_facts(*root_var_id);
         block_context.assigned_variable_ids.insert(*root_var_id, array_target.span().start_offset());
 
         if let Some(constraint) = block_context.by_reference_constraints.get(root_var_id)
@@ -480,6 +485,23 @@ where
             });
         } else {
             match array {
+                TArray::List(_) if let Some(key_type) = key_type.filter(|key_type| breaks_list(key_type)) => {
+                    *array = TArray::Keyed(TKeyedArray {
+                        parameters: Some((
+                            Arc::new(add_union_type(
+                                array_key_type,
+                                key_type,
+                                context.codebase,
+                                context.settings.combiner_options(),
+                            )),
+                            Arc::new(combined_value_type),
+                        )),
+                        known_items: None,
+                        non_empty: true,
+                        known_non_list: true,
+                        callable: array.callable().cloned().map(Arc::new),
+                    });
+                }
                 TArray::List(list) => {
                     list.element_type = Arc::new(combined_value_type);
 
@@ -634,6 +656,14 @@ where
     atomic_type
 }
 
+fn breaks_list(key_type: &TUnion) -> bool {
+    key_type.types.iter().all(|key| match key {
+        TAtomic::Scalar(TScalar::String(_) | TScalar::ClassLikeString(_)) => true,
+        TAtomic::Scalar(TScalar::Integer(integer)) => integer.get_bounds().1.is_some_and(|max| max < 0),
+        _ => false,
+    })
+}
+
 fn update_array_assignment_child_type<'ctx, A>(
     context: &mut Context<'ctx, '_, A>,
     block_context: &BlockContext<'ctx>,
@@ -652,11 +682,7 @@ where
     if let Some(key_type) = key_type {
         let key_type = normalize_key_type(key_type);
 
-        let breaks_list = key_type.types.iter().all(|key| match key {
-            TAtomic::Scalar(TScalar::String(_) | TScalar::ClassLikeString(_)) => true,
-            TAtomic::Scalar(TScalar::Integer(integer)) => integer.get_bounds().1.is_some_and(|max| max < 0),
-            _ => false,
-        });
+        let breaks_list = breaks_list(&key_type);
 
         for original_type in root_type.types.as_ref() {
             match original_type {
@@ -777,6 +803,24 @@ where
                             let mut extended = TList::from_known_elements(elements);
                             extended.callable = list.callable.clone();
                             collection_types.push(TAtomic::Array(TArray::List(extended)));
+                            extended_shapes.push(original_type.clone());
+                        } else if !all_known_elements_set {
+                            let element_type = list
+                                .known_elements
+                                .iter()
+                                .flat_map(|elements| elements.values().map(|(_, element)| element))
+                                .chain((!list.element_type.is_never()).then_some(list.element_type.as_ref()))
+                                .fold(value_type.clone(), |combined, element| {
+                                    add_union_type(combined, element, context.codebase, CombinerOptions::default())
+                                });
+
+                            collection_types.push(TAtomic::Array(TArray::List(TList {
+                                callable: list.callable.clone(),
+                                element_type: Arc::new(element_type),
+                                known_elements: None,
+                                known_count: None,
+                                non_empty: true,
+                            })));
                             extended_shapes.push(original_type.clone());
                         } else {
                             collection_types.push(TAtomic::Array(TArray::List(TList {
@@ -1076,7 +1120,7 @@ where
 
         let key_values =
             if let Some(index_type) = index_type.as_ref() { get_index_literal_types(index_type) } else { vec![] };
-        let definite = writes_every_key(block_context, &key_values, last_array_expression_index);
+        let definite = writes_every_key(block_context, &key_values, last_array_expression_index, &array_expr_type);
 
         let array_expr_id =
             get_block_expression_id(array_target.get_array(), context, block_context).map(|var_var_id| {
@@ -1124,14 +1168,39 @@ where
     Ok(last_array_expression_index)
 }
 
-fn writes_every_key(block_context: &BlockContext<'_>, key_values: &[TAtomic], index: Option<&Expression<'_>>) -> bool {
+// Pun: as ConstantArrayType::setOffsetValueType(), a union of keys written into a constant shape leaves each key
+// optional, foreach variable or not (`$v = []; foreach ($ks as $k) { $v[$k] = 1; }` is `array{a?: 1, b?: 1}`). Into
+// another array, a foreach variable's keys still count as written.
+fn writes_every_key(
+    block_context: &BlockContext<'_>,
+    key_values: &[TAtomic],
+    index: Option<&Expression<'_>>,
+    container: &TUnion,
+) -> bool {
+    let constant_shape = !container.types.is_empty()
+        && container.types.iter().all(|atomic| match atomic {
+            TAtomic::Array(TArray::Keyed(keyed)) => keyed.parameters.is_none(),
+            TAtomic::Array(TArray::List(list)) => list.element_type.is_never(),
+            _ => false,
+        });
     key_values.len() == 1
-        || index.and_then(get_root_expression_id).is_some_and(|id| block_context.foreach_variables.contains(&id))
+        || (!constant_shape
+            && index.and_then(get_root_expression_id).is_some_and(|id| block_context.foreach_variables.contains(&id)))
 }
 
 fn get_index_literal_types(expression_index_type: &TUnion) -> Vec<TAtomic> {
     let mut valid_offset_types = vec![];
     for single_atomic in expression_index_type.types.as_ref() {
+        if let TAtomic::GenericParameter(parameter) = single_atomic {
+            let bound_literals = get_index_literal_types(&parameter.constraint);
+            if bound_literals.is_empty() {
+                return vec![];
+            }
+
+            valid_offset_types.extend(bound_literals);
+            continue;
+        }
+
         if !single_atomic.is_literal_int() && !single_atomic.is_known_literal_string() {
             return vec![];
         }

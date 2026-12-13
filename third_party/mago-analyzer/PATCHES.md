@@ -1,22 +1,156 @@
-# Mago analyzer 1.61.0: maintained patches
+# Mago analyzer 1.65.1: maintained patches
 
 ## Source
 
 This directory contains the library source and normalized manifest from the published
-`mago-analyzer` 1.61.0 package. The package's `.cargo_vcs_info.json` identifies upstream
-revision `08934a6e3925cc1c836041efc931505330911f6e`, directory `crates/analyzer`:
+`mago-analyzer` 1.65.1 package. The package's `.cargo_vcs_info.json` identifies upstream
+revision `899c01112212046842f3e83dc4503d1f1c068215`, directory `crates/analyzer`:
 
-<https://github.com/carthage-software/mago/tree/08934a6e3925cc1c836041efc931505330911f6e/crates/analyzer>
+<https://github.com/carthage-software/mago/tree/899c01112212046842f3e83dc4503d1f1c068215/crates/analyzer>
 
 The crates.io package checksum is
-`2deabc20e385488401cc63f373ad7ad3cdf81d26079a3902aaa391f82f81dd37`.
+`ca2def3092caea5351418e376f3604af24402ff3982574a25fe9d075079810ba`.
 `LICENSE-MIT` and `LICENSE-APACHE` come from the same upstream revision.
 
 The copy excludes registry bookkeeping, the package lockfile, upstream test fixtures,
 and benchmarks. The manifest removes those test targets and their development dependencies,
 except `indoc`, which the inline loop-convergence tests need.
-Every sibling `mago-*` dependency remains pinned to `=1.61.0`.
+Every sibling `mago-*` dependency remains pinned to `=1.65.1`.
 The root manifest patches `mago-analyzer` and `mago-codex`, excluding both directories from Pun's workspace members.
+
+## Superseded by upstream 1.65.0
+
+These patches, or the named parts of them, were removed in the 1.65.0 merge because upstream now ships the behaviour.
+
+- "`=== []` narrows to the empty array": upstream's `get_empty_array_equality_assertions()` asserts `IsIdentical`
+  of `array{}`. `crates/pun-analyse/tests/empty_array_identity.rs` still covers it.
+- `statement/function_like/mod.rs` `with_inferred_type_parameters()`: Pun already accepts the inferred type's
+  arguments through `is_contained_by_with_erased_template_arguments()`, so the helper is deleted.
+- `statement/try.rs`: upstream's `pre_try_clauses` does what Pun's "when a catch does not leave, the clauses after the
+  try statement are those that held before it" already does; Pun's version stays.
+
+## Mago 1.65.0 changes rejected for PHPStan parity
+
+- `assertion.rs` `get_typed_value_equality_assertions()`: upstream's guard on the other operand's assertion
+  (`var_type != other_value_type && !has_single_value()`) and its `IsEqual` branch. Pun specifies both operands, as
+  `specifyTypesForIdentical`.
+- `assertion.rs`: the `psl\` special-function assertions stay deleted, with upstream's named-argument changes to them.
+- `expression/binary/logical.rs`: `false && x` and `true || x` analyse the dead operand in a throwaway scope
+  upstream; Pun keeps analysing it in the real right-hand scope so its assignments survive.
+- `expression/call/method_call.rs`: the null receiver on a nullsafe call's skip edge. "Nullsafe calls restore shallow
+  receiver devices" already merges the short circuit with the scope from before the receiver.
+- `expression/call/mod.rs`: the per-target locals reset and merge stays out ("Invocation operands have one physical
+  evaluation").
+- `expression/closure.rs`: upstream's `widen_by_reference_type()` rename; Pun deleted the function.
+- `expression/instantiation.rs`: the `self` in a final class counting as `static`.
+- `invocation/post_process.rs`: `array_multisort()` reordering and renumbering every array (cfe3941). PHPStan's
+  signature passes neither array by reference, so the arguments keep their types; `multisorted()` is deleted.
+- `invocation/analyzer.rs`: the unpacked-argument template inference moved before closure typing, as upstream, but
+  without its second `analyze_and_store_argument_type()` call (unpacks are evaluated once, in written order).
+- `resolver/method.rs` `has_incomplete_hierarchy()`: an unknown receiver class counts as an incomplete hierarchy
+  upstream, which makes the call `mixed`. PHPStan reports `class.notFound` and types the call `*ERROR*`, so only a
+  known class with an incomplete hierarchy counts; upstream's intersection members are kept.
+- `resolver/property.rs`: magic `__get`/`__set` typing. Pun leaves the property `mixed`, so the
+  `NonDocumentedProperty` report stays unconditional.
+- `statement/function_like/mod.rs`: the closure parameter's final type keeps Pun's intersection
+  (`enterAnonymousFunctionWithoutReflection`).
+
+## Mago 1.65.0 merge adaptations
+
+- Upstream's new `from_docblock` flag (`with_from_docblock()`, `docblock_variant()`) is added next to Pun's code in
+  `expression/array_access.rs`, `assignment/mod.rs`, `binary/*`, `invocation/return_type_fetcher.rs`,
+  `resolver/property.rs` (in `declared_type_impl()`, when the decided type differs from the native one) and
+  `statement/function_like/mod.rs` (recomputed after Pun's decideType clamp).
+- `utils/docblock.rs`: upstream's `excluded: &[Word]` replaces `exclude_variable: Option<Word>`; Pun's
+  `native_assignment` stays the last parameter, and upstream's destructuring call passes `false`.
+- `utils/conditional.rs`: upstream removed `entry_clauses`. `statement/if.rs`: `if_scope.negated_clauses` is
+  upstream's `SaturatedClauses`; Pun's removal of the clauses a transferred variable reconciled rebuilds it from a
+  `Vec<Rc<Clause>>`.
+- `expression/call/mod.rs`: upstream's rule that a call with several targets keeps only the assertions every
+  returning target makes (`or_assertion_maps()`) runs in Pun's two invocation loops.
+- `expression/assignment/array_assignment.rs`, `plugin/libraries/stdlib/array/array_map.rs` and
+  `reconciler/simple_assertion_reconciler.rs`: upstream's new `TList` and `TKeyedArray` literals carry Pun's
+  `callable` field, and keyed items are Pun's `KnownItems`.
+- `reconciler/simple_negated_assertion_reconciler.rs`: upstream's split of a non-closure callable uses Pun's
+  `get_callable_array_shape()`, a keyed array carrying the callable, in place of upstream's intersection.
+- `reconciler/assertion_reconciler.rs`: Pun's `is_only_accepted` and `contained_only_through_requirement` guards stay,
+  and the contained type is no longer swapped for the replacement, as upstream.
+- `reconciler/mod.rs`: upstream's missing-key `continue` arm keeps Pun's `!callable_array` guard.
+- `resolver/method.rs`: upstream's `inside_isset` save and restore wraps the receiver in Pun's
+  `resolve_method_targets_after_receiver()` split.
+- `expression/partial_application/method_partial_application.rs`: an empty first-class callable result with no
+  external target stays `Closure`; otherwise it goes through upstream's `combine_partial_application_closures()`.
+- `invocation/resolver.rs`: a late-static conditional return builds its union with `TUnion::from_vec()`.
+
+## Superseded by upstream 1.62.0
+
+These patches, or the named parts of them, were removed in the 1.62.0 merge because upstream now ships the behaviour.
+
+- "Unpacked appends that may add nothing": upstream's `appends_only_possibly_empty_values()` in
+  `invocation/post_process.rs` (0553acd4).
+- "Templates of the calling scope are not inferred by a call", the function name: upstream calls it
+  `is_calling_scope_template()` (139b2a2a). Pun keeps its body, which covers every template of the calling scope as
+  PHPStan's TemplateTypeArgumentStrategy does; upstream's covers only class-like parents.
+- "Unpacking a value of unknown keys into an array literal": upstream sets `is_list = false` the same way.
+- "Literal integer division overflow", the division part: upstream's `expression/binary/arithmetic.rs` gives a float
+  literal for every inexact int division, as PHPStan's `getDivType` (980c5527), and uses `checked_div`/`checked_rem`
+  (0f4b50ef). The `PHP_INT_MIN % -1` part stays.
+- "Inference at level max on an application", the `get_coalesced_count_argument_id()` bullet: upstream's function
+  (339d9da), which also rejects an unpacked argument. The `!=` and `DoesNotHaveExactCount` call sites stay.
+- "method_exists() of mixed": upstream's asserted type in `reconciler/simple_assertion_reconciler.rs`.
+- "Overwriting assertions and count narrowing on list shapes", the sentence on a sealed shape whose size can never be
+  N: upstream has the same predicate.
+
+## Mago 1.62.0 changes rejected for PHPStan parity
+
+- `expression/call/method_call.rs`: the in-place non-null narrowing of a nullsafe receiver for later calls
+  (4c5ec281). "Nullsafe calls restore shallow receiver devices" drops it for the ensure device.
+- `invocation/post_process.rs` `apply_this_out_type()` (4c5ec281): Pun assigns `@phpstan-this-out` unconditionally
+  earlier, as PHPStan's MethodCallHandler; applying it twice could undo assertion narrowing.
+- `expression/call/mod.rs`: the per-target locals reset and merge (2835c829). "Invocation operands have one physical
+  evaluation" already evaluates arguments once.
+- `invocation/arguments.rs`: write-back of a `mixed` argument to `end()`/`reset()`/`next()`/`prev()`. PHPStan's
+  `&rw_array_arg` only reads it.
+- `invocation/template_inference.rs`: a `never` input binding nested templates to `never` (dc3be503). PHPStan gives
+  `Opt<mixed>` and "Unable to resolve the template type" for upstream's own `Opt::orElse(fn () => throw …)` case.
+- `resolver/method.rs`: `encountered_null` for a possibly undefined nullsafe receiver (74245e94). Only its
+  `possibly_undefined_from_try()` term is kept.
+- `expression/assignment/array_assignment.rs`: `false` becoming `null` in an offset write's container (f6114fc2).
+- `expression/binary/null_coalesce.rs`: restoring the pre-RHS locals when the right side is `never` (2e273eec).
+  Pun's scope join already drops a `never` side ("Assignment certainty and null-coalesce scopes").
+- `expression/clone.rs`: object-only clone results (fddfe35e, 8358246f). Pun keeps `resolve_clone_type()`, a port
+  of PHPStan's `CloneHandler::resolveCloneType`.
+- `expression/throw.rs` and `statement/try.rs`: the `catch_scope` locals merge (abf92e8b) and finally re-walk
+  (8df085e). "PHPStan variable scope transfers" models catch and finally with throw points.
+- `expression/unary.rs`: `(int)` keeping a template whenever every bound is an int (8b842a79). Pun keeps it only for
+  a single int bound.
+- `utils/expression/array.rs`: a non-empty string at offset 0 or -1 counting as set (d2d49bc1).
+  `AccessoryNonEmptyStringType::hasOffsetValueType` is always maybe.
+- `utils/expression/mod.rs` `merge_conditional_locals()` (dd25d802): Pun deleted the function.
+- `formula.rs`: the `$lhs ?? false` falsy-branch formula (348a3c3). It still narrows the falsy branch, which PHPStan
+  does not.
+- `reconciler/simple_assertion_reconciler.rs`: `isset()` narrowing a `mixed` holder to a keyed array (PHPStan never
+  specifies a MixedType holder).
+- `statement/function_like/mod.rs`: the int-not-in-float guard in `fits_declared()`, which Pun's closure return
+  inference no longer has.
+- `statement/loop/foreach.rs`: skipping the body for a `never` key or value (cb16b58). Pun keeps an empty array's
+  key and value `never` ("Inference on a Larastan application").
+- `statement/loop/mod.rs`: re-walking a `for` loop's update expressions inside `record` ("A for loop's update
+  expressions on the last pass").
+
+## Mago 1.62.0 merge adaptations
+
+- `expression/array.rs`: upstream's widening of a key that may repeat an earlier one (548a6ae4) runs only in Pun's
+  general-key branch; finite keys still go through `set_finite_array_offset()`.
+- `expression/constant_access.rs`: Pun's constant selection passes upstream's new `php_version` argument.
+  `plugin/libraries/stdlib/constant.rs` passes PHP 8.3, since providers get no version; only `PHP_ZTS` and
+  `PHP_DEBUG` differ, and 8.3 keeps their 1.61 type.
+- `reconciler/mod.rs`: upstream's `items_of_keys()` takes Pun's `KnownItems`, and runs before Pun's
+  `variable_keys_item` branch, which is now the fallback.
+- `statement/loop/mod.rs`: upstream's continue-only variables (e2518b6) join Pun's possibly-undefined exit type, and
+  its `nested_loop_variables` gate (39f1b93) combines with Pun's `repeated_variables` pass.
+- `statement/unset.rs`: upstream's `in_array` fact forgetting (c99fec3) runs in Pun's `write_back()`.
+- `TList` literals that upstream added carry Pun's `callable` field.
 
 ## Superseded by upstream 1.58.0–1.61.0
 
@@ -955,6 +1089,7 @@ separate native reflection in PHPStan; typed closure and callable output referen
 while a named function's non-nullable native reference remains an input. The public `variables` fixture
 checks positional, named, variadic, arrow, and typed-callable outputs alongside ordinary value and native
 input-reference controls. Expectations come from PHPStan 2.3.1.
+
 ## Generic array keys after unset
 
 `src/statement/unset.rs` (`unset_member()`, `unset_keyed()` and `subtract_key()`) ports generic key
@@ -3554,6 +3689,7 @@ The builder follows these PHPStan handlers:
 `TryCatchHandler`'s "previously removed throw points" is also ported. When no remaining throw point
 matches, a catch of `Throwable` takes the try block's call throw points, including those an earlier catch
 removed.
+
 ## Keyless yield keys
 
 `src/expression/yield.rs` gives `yield $value` the inferred key type `int` instead of `int<0, max>`, as PHPStan's
@@ -3700,11 +3836,6 @@ B-false types, and the other way round. After `if ($n >= 10 && ! $u->v) { return
 As buildConditionalHolderRecipe(), the condition is the side's falsey narrowing: a side whose falsey narrowing names
 several expressions (a disjunction such as `($a && $b) || $c`) builds no holder.
 
-## method_exists() of mixed
-
-`reconciler/simple_assertion_reconciler.rs` `reconcile()`: MethodExistsTypeSpecifyingExtension specifies a mixed value
-as `(object&hasMethod(m))|class-string`.
-
 ## array_key_exists() of mixed
 
 `reconciler/simple_assertion_reconciler.rs` `reconcile_has_array_key()` and
@@ -3738,6 +3869,14 @@ and of a mixed and a type that may be an array but is otherwise only scalars tha
 `invocation/post_process.rs` `coalesce_argument_assertions()`: as TypeSpecifier::create() in a true context, a
 `$left ?? $right` argument of a function with `@phpstan-assert-if-true` whose right side the asserted type can never be
 specifies `$left`. `isArray($options['multipart'] ?? null)` narrows `$options['multipart']` to an array.
+A negative assertion counts too when the right side is all it rules out: `!=null` (Larastan's `filled($a['k'] ?? null)`,
+`IsNotIdentical(null)`) or `!null`. Narrowing an offset fetch sets the offset, as setExistingOffsetValueType(): each
+constant key of the left side's fetch chain is a `HasNonnullEntryForKey` on its array, so `is_string($a['n']['s'] ??
+null)` makes `$a` have `n`. Only a shape gets the key: on an `array<K, V>` the `hasOffsetValue()` it would add does not
+survive two such calls remembered in variables (`$h = is_string($a['h'] ?? null) ? ... : null;` twice, then
+`$h === null || $b === null` returning) and the array turns `never`, so that level keeps its type. This also applies when `get_argument_for_parameter()` already
+resolves the argument to the left side's id, which resolve_invocation_assertion() narrows but whose offsets it does not
+set; in that case only the offsets are added.
 
 ## foreach over $this
 
@@ -3776,6 +3915,7 @@ post-argument scope, so the catch of `try { $object->{$method}(); } catch (Error
 `statement/function_like/mod.rs`: a variadic parameter that named arguments can fill is `array<int<0, max>|string, T>`
 inside the body, as MutatingScope::enterFunctionLike() types it, not `array<array-key, T>`. Only a natively variadic
 parameter is an array in the body: `@param mixed ...$tags` on a plain `$tags` leaves it `mixed`.
+
 ## Larastan type-test parity (inline `@var`, `offsetGet()`, `__call()`, try clauses)
 
 - `utils/docblock.rs` `insert_variable_from_docblock()`: an inline `@var` drops the clauses that mention the
@@ -4062,7 +4202,10 @@ Each case was compared with PHPStan 2.3.5 on dev-null.sh, with and without bleed
 - `expression/binary/null_coalesce.rs`: the result stays benevolent when every member is a member of a benevolent
   side (`?string ?? __()` stays `(array|string)`), as TypeCombinator::union() keeps it.
 - `formula.rs`: `[]` is a constant value for CoalesceHandler's `($a ?? V) !== V`. A right side the left cannot be
-  narrows the left to `V` in the true context of `=== V`.
+  narrows the left to `V` in the true context of `=== V`. `V` need not be constant, as TypeSpecifier::create() takes
+  any compared type: `($a['k'] ?? null) === $string` narrows `$a` to the members with `'k'`.
+  `crates/pun-analyse/tests/coalesce_typed_comparison.rs` covers it, with the false branch, a nullable compared
+  value and a spread without a required key as controls, against PHPStan 2.3.5 and 2.4.0.
 - `reconciler/mod.rs` `add_negated_isset_parent_assertions()`: the falsey context of `isset($a['k'])` on a defined
   `$a` removes the alternatives of `$a` that surely have a non-null `'k'` (IssetHandler).
   `reconciler/simple_negated_assertion_reconciler.rs` drops an alternative whose key is not optional instead of
@@ -4338,16 +4481,7 @@ PHPStan's CoalesceHandler specifies the fetch on the isset-success edge too, and
 `$row->item_id ?? 'none'` on a `mixed` `$row`, `$row->item_id` stays `mixed`. Pun's `no-always-true-if` port read
 `!($row->item_id !== null)` in a loop as always true from the leftover `null`
 (`crates/pun-lint/tests/rector/RemoveAlwaysTrueIfConditionRector/Oracle/skip_coalesced_property_in_loop.php.inc`).
-## Unpacked appends that may add nothing
 
-`invocation/post_process.rs` `appends_only_possibly_empty_values()`: the prelude's `@param-out` for `array_push()` and
-`array_unshift()` always makes the array non-empty. PHPStan's
-`FuncCallScopeEffectsHelper::getArrayFunctionAppendingType()` instead marks each unpacked value optional when the
-unpacked array may be empty, so `array_unshift($pending, ...($tree[$node] ?? []))` leaves a possibly empty
-`$pending` possibly empty. When every value argument is unpacked from a possibly empty array and the array itself may
-be empty, the out type now also allows `array{}`. Without it, `while ($pending !== [])` around `array_shift()` was
-reported always true and the code after the loop unreachable (shipfastlabs/pun#38, item 1). Covered by
-`crates/pun-analyse/tests/unpacked_appends.rs`, whose expectations are PHPStan 2.3.5's.
 ## `collection-of` returns that hold a template
 
 `invocation/resolver.rs` `resolve_union()`: a `collection-of` atom left in a call's resolved return type because its
@@ -4355,6 +4489,7 @@ model is still a template (`HasMany<TRow, User>::get()` inside a method template
 mago-codex's `expander::collection_of_unresolvable()`, as PHPStan's `ResolvedFunctionVariantWithOriginal` resolves
 late-resolvable types. Without it the return type was the unknown class `collection-of` (shipfastlabs/pun#38, item
 5). `pun-analyse/tests/fixtures/larastan-types/Type/PunTemplateRelationCollectionsTest.json` covers it.
+
 ## `$this` returns take the `@phpstan-this-out` type
 
 `invocation/return_type_fetcher.rs`: a method whose return type is exactly `$this` and that declares a
@@ -4367,6 +4502,7 @@ ResolvedFunctionVariantWithOriginal's object callback does without a template ar
 argument toggle does a covariant position keep the exact type. `through(fn (User $user): array => ['id' => $user->id])`
 is `LengthAwarePaginator<int, array{id: int}>` and `Box<covariant T>::map(fn () => 5)` is `Box<int>`.
 `pun-analyse/tests/fixtures/larastan-types/Type/PunPaginatorThroughTest.json` covers it.
+
 ## Contract forwards find no properties
 
 `resolver/property.rs`: pun-analyse forwards a Laravel contract to its concrete class, and the auth contracts
@@ -4376,6 +4512,7 @@ AuthsMethodsExtension find methods only, so a property lookup skips those mixins
 `$user->can()` from `App\User` but `$user->email` stays `property.notFound` (shipfastlabs/pun#57). A docblock
 `@mixin` carries its tag's span and is unaffected.
 `pun-analyse/tests/fixtures/larastan-types/Type/PunAuthContractsTest.json` covers it.
+
 ## Match subjects that hold a synthetic variable
 
 `variable_flow/builder.rs` `expression()`: a `match` whose subject has no expression id (`$order?->kind`,
@@ -4384,6 +4521,7 @@ subject's span. Its flow was recorded under that span, replacing the subject's, 
 `$order` was reported `variable.unused`, where PHPStan's VariableFlowBuilder reads the subject expression
 (shipfastlabs/pun#48). The synthetic variable records no flow. `crates/pun-analyse/tests/match_subject_reads.rs`
 covers it.
+
 ## Trait templates bound by the using class's `@use`
 
 `statement/function_like/mod.rs` `trait_context_templates()`, called from `expand_type_union()`: a trait method
@@ -4393,6 +4531,7 @@ analysed in the context of its using class (`trait_context_class`) kept the trai
 template type map. The expanded signature types now replace the trait's templates with the class's `@use` arguments
 (from `template_extended_parameters`), also inside the constraint of the method's own templates
 (shipfastlabs/pun#50). `crates/pun-analyse/tests/trait_use_templates.rs` covers it.
+
 ## Trait overrides between a parameter and its documented ancestor
 
 `statement/function_like/mod.rs` `trait_context_parameter_type()`: a trait method analysed in its using class takes
@@ -4401,6 +4540,7 @@ method is itself an untyped trait override (`AppInvoice extends VendorInvoice`, 
 `Model::fireModelEvent()`), the walk stopped there and `$event` was `mixed`. PhpDocInheritanceResolver walks on to
 the original declaration, so the walk now continues past a parent whose method a trait declares without a PHPDoc type
 (shipfastlabs/pun#60). `crates/pun-analyse/tests/trait_override_chains.rs` covers it.
+
 ## Instanceof narrowing of subtracted objects
 
 `reconciler/assertion_reconciler.rs` `intersect_atomic_with_atomic()`: two named classes that cannot form an
@@ -4421,3 +4561,673 @@ and may return the type to use instead. Pun's mockery extension sets it to phpst
 TypeNodeResolverExtension, so `/** @var MockInterface|Foo $m */` is `MockInterface&Foo` as in PHPStan; property,
 parameter and return PHPDoc types are rewritten in the codebase instead. `crates/pun-analyse/tests/mockery.rs` (Probe.php
 line 93) covers it against PHPStan 2.3.5 with the extension.
+
+## Nullsafe short circuit through a nullable property
+
+`expression/access/property_access.rs` and `expression/call/method_call.rs`: PHPStan's PropertyFetchHandler and
+MethodCallHandler::resolveReturnType() add null to a fetch or call only when the chain holds a `?->` and the receiver
+can be null (`containsNullsafe() && containsNull($receiverType)`). A plain fetch on a nullable receiver
+(`$h->maybe->n`, `?Box $maybe`) now reads the property type without adding null (the error is still reported), and a
+fetch or call after a `?->` link on a nullable receiver (`$h?->maybe->n`, `$h?->maybe->count()`) adds the null and marks
+it nullsafe, which the receiver checks remove before reporting `Cannot access property $n on Box|null`
+(shipfastlabs/pun#92). `crates/pun-analyse/tests/nullsafe_nullable_chains.rs` covers it.
+
+## Method invocation kind is public
+
+`lib.rs` re-exports `invocation::MethodInvocationKind`, the kind `MethodTargetContext::invocation_kind` already carries
+publicly, so a provider can tell `$object->method()` from `Class::method()`. Pun's Larastan config provider types
+`get()` only on a repository instance, as ConfigRepositoryDynamicMethodReturnTypeExtension does, and leaves the
+`Config::get()` facade call `mixed`.
+
+## Coalesce assignment on an offset of an empty array
+
+`expression/binary/null_coalesce.rs` `offset_is_absent()`: an offset of `array{}` (or an empty list) is absent for any
+key, not only a literal one, so `$seen[$id] ??= $value` on `[]` is the right side's type, as PHPStan's CoalesceHandler
+joins it with an isset-success scope that is never. `statement/loop/assignment_map_visitor.rs` `walk_assignment()`
+also walks an assignment nested in the right side (`$r[] = $seen[$k] ??= $v`), so the loop analysis sees its target
+assigned. Without both, `$first[$key] ??= $box` in a loop typed the array's values as `mixed`
+(shipfastlabs/pun#113). `crates/pun-analyse/tests/coalesce_offset_values.rs` covers it against PHPStan 2.3.5.
+
+## Fluent methods keep their arguments' narrowings
+
+`invocation/post_process.rs` `clear_object_property_narrowings()`: a method whose declared return type is `static` or
+`$this` of its declaring class, and that is not `@phpstan-impure`, no longer invalidates the narrowings of its object
+arguments, as ArgumentsHandler checks `ThisType($declaringClass)->isSuperTypeOf($returnType)` and `isPure()->no()`
+before invalidating one. So `$order->box !== null` survives `$shipment->add($order)` (shipfastlabs/pun#109).
+`crates/pun-analyse/tests/fluent_arguments.rs` covers it against PHPStan 2.3.5.
+
+## Plugin assertions through a null coalesce
+
+`invocation/post_process.rs` `resolve_invocation_assertion()`: a plugin assertion whose argument is `$a ?? $b` and has
+no expression ID now targets `$a` when every assertion is a type that `$b` can never be, as TypeSpecifier's
+`createForExpr()` does in a true context. So `str_starts_with($a ?? '', 'sk_')` makes `$a` a `non-falsy-string`
+(shipfastlabs/pun#110). `crates/pun-analyse/tests/str_containing.rs` covers it against PHPStan 2.3.5.
+
+## Ternary arm remainders of mixed and possibly empty arrays
+
+`expression/assignment/mod.rs` `ternary_assignment_conditions()`: an arm typed `mixed` against a `null` arm now
+leaves `mixed~null` (`TMixed::subtract()`, so the guard does not contain `null`), and a possibly empty array that is not a shape against an empty-array arm leaves the non-empty
+array, as `TypeCombinator::remove()` does in AssignHandler. Before, any `mixed` arm skipped the holders, and the array
+overlapped `[]`. So after `$end = is_array($ends) ? ($ends[$k] ?? null) : null`, `is_array($end)` makes `$ends` an array,
+and after `$verbs = is_array($body) ? array_keys($body) : []`, `count($verbs) !== 1` returning does too
+(shipfastlabs/pun#111). `crates/pun-analyse/tests/ternary_arm_remainders.rs` covers it against PHPStan 2.3.5.
+
+## array_map() prices a template callback with the array's values
+
+`plugin/libraries/stdlib/array/array_map.rs`: for an array without known items, a callback whose return type names
+templates (`$basket->get(...)` returning `Apple|TDefault`) is invoked with the array's value type, as
+ArrayMapFunctionReturnTypeExtension does for every array, so an omitted parameter's default resolves the template
+(`list<Apple|null>`); the declared `array_map()` signature left `TDefault` open (shipfastlabs/pun#115). Other
+callbacks keep the declared signature. Pun's `ConstantArrayMap` (`crates/pun-analyse/src/rules/return_types.rs`) runs the
+provider for such callbacks as it does for constant arrays. `crates/pun-analyse/tests/first_class_template_defaults.rs` covers a list and a
+keyed array against PHPStan 2.3.5.
+
+## Closure parameters inferred from their call sites (bleeding edge)
+
+`template_arguments.rs` `Solver::resolve_observation()`: a closure parameter's marker now resolves through
+`resolve_closure_signature_observation()`, a port of PHPStan's `resolveClosureSignatureObservation()`. The parameter
+is contravariant: what the closure is invoked with and the parameter types of the callables it is sent to are joined,
+and the result applies only when the declared type accepts it (else the declared type). `closure_signature_markers()`
+takes the parameter defaults, which `expression/closure.rs` and `expression/arrow_function.rs` pass, and sends an
+optional parameter's default as a contravariant observation, as `collectSites()` does; an argument read from a
+possibly-missing offset no longer leaves the parameter possibly undefined (shipfastlabs/pun#123).
+`crates/pun-analyse/tests/bleeding_edge_closure_parameters.rs` covers it against PHPStan 2.3.5 with `bleedingEdge.neon`.
+
+## A raw declared class is no template-argument send target
+
+`template_arguments.rs` `Observed::observe_send()`: a declared object's argument that type expansion filled in for a
+raw class name (`from_template_fallback()`, as in a closure's `: Models` return type) is skipped for returns,
+assignments and `@var` sends. PHPStan's declared type there is an ObjectType without arguments, so the observation
+pass learns nothing from it; Mago sent the markers to the template bounds and resolved
+`fn (): Models => new Models([new Apple])` to `Models<int|string, object>` when `Models` inherits its constructor
+(shipfastlabs/pun#124). `crates/pun-analyse/tests/bleeding_edge_inherited_constructors.rs` covers it against PHPStan
+2.3.5 with `bleedingEdge.neon`.
+
+## Array pointer functions read their array
+
+`invocation/arguments.rs` `is_argument_mutated_by_reference()`: `end()`, `reset()`, `next()` and `prev()` take their
+array by reference only to move its internal pointer. PHPStan's function map marks it `&rw_array_arg`
+(PassedByReference::readsArgument()), so ArgumentsHandler writes nothing back and the array keeps its type; Mago
+widened a `non-empty-list<string>` back to `list<string>` after `end($columns)` (shipfastlabs/pun#126). `crates/pun-analyse/tests/array_pointer_functions.rs`
+covers it against PHPStan 2.3.5.
+
+## Offsets of a nullsafe chain keep its short-circuit null
+
+`expression/array_access.rs`: reading an offset of a value whose `null` comes only from a nullsafe short-circuit
+(`$message?->envelope()->recipients()[0]`) keeps that `null` marked as the short-circuit's when every array's value
+type is non-nullable, so the next `->` link skips it as PHPStan's chain does; Mago made the next call's result
+nullable (shipfastlabs/pun#129). An
+array whose values may be null still reports. `crates/pun-analyse/tests/nullsafe_offset_chains.rs` covers both against
+PHPStan 2.3.5.
+
+## array_find() narrows through its callback
+
+`invocation/array_filter.rs`: the array_filter() helper also serves `array_find()`, as PHPStan's
+ArrayFindFunctionReturnTypeExtension runs ArrayFilterFunctionReturnTypeHelper without a mode. The result is the
+filtered arrays' value type, plus `null` unless the filtered array is non-empty, so `array_find($rows, fn (mixed
+$row): bool => is_array($row))` is `array|null`, not `mixed` (shipfastlabs/pun#130). `crates/pun-analyse/tests/array_find_narrowing.rs` covers it
+against PHPStan 2.3.5.
+
+## A strict in_array() narrows its needle beside a provider
+
+`assertion.rs`: a strict `in_array()` call still gets Mago's needle assertion when an assertion provider also
+narrows its haystack (Pun's port of InArrayFunctionTypeSpecifyingExtension, shipfastlabs/pun#101); Mago skipped the
+special-function assertions whenever a provider returned any. `formula.rs`: `!in_array(...)` whose truthy assertions
+name several variables becomes the negated formula of those assertions, as `!isset($a, $b)` already did, instead of
+no assertions, so `if (!in_array($level, $this->levels, true)) { $level = ...; }` keeps the narrowed `$level` after the
+`if`. PHPStan's `Methods/data/bug-12884.php` level fixture and `crates/pun-analyse/tests/in_array_haystack.rs` cover it.
+
+## Instanceof of `$this` in a trait is not constant
+
+`expression/binary/mod.rs` `compute_instanceof_type()`: in a method of a trait (the scope's reference origin names a
+trait, also while it is analysed in the context of a using class), `instanceof` on an expression whose type holds
+`$this`, in a union or an intersection, is `bool`, as PHPStan's InstanceofHandler gives it
+(`$isInTrait && TypeUtils::findThisType()`). Mago made `$this instanceof Publishable` constant for each using class,
+so Pun reported `instanceof.alwaysTrue`, `instanceof.alwaysFalse` and `booleanOr.alwaysTrue` where PHPStan reports
+nothing (shipfastlabs/pun#134). Narrowing by the check is unchanged. `crates/pun-analyse/tests/fixtures/coverage/trait-this-instanceof`
+covers it against PHPStan 2.3.5.
+
+## Instanceof narrowing by an interface that requires the class
+
+`reconciler/assertion_reconciler.rs` `intersect_atomic_with_atomic()`: a named object narrowed by another that is its
+instance only through `@phpstan-require-extends` / `@phpstan-require-implements` (Mago's `is_instance_of()` counts
+those, PHPStan's ObjectType::isSuperTypeOf() does not) is the intersection of both, so `Model $record` narrowed by
+`instanceof Seoable`, an interface requiring `Model`, is `Model&Seoable`, not `Seoable` alone, in either direction
+(shipfastlabs/pun#137). Narrowing that intersection again does not let the asserted type replace it when the
+asserted type is contained by it only through a requirement: `contained_only_through_requirement()`, for objects and
+class strings, asks `only_required_by()` whether the asserted type requires a member of the intersection. So
+`instanceof Seoable` on `Model&Seoable`, `is_a($class, SubSeoable::class, true)` on `class-string<Model&Seoable>`,
+and the code after `if (!$record instanceof Seoable || $id === null) return;` keep `Model`, and
+`$record::query()->find($id)` keeps the model (shipfastlabs/pun#197). The loop that narrows an intersection member
+by member still drops a member implied only through a requirement, because Mago's expander adds every required class
+and interface to such a type as hidden lowercase members: `Seoable&Model` narrowed by `instanceof SubSeoable` still
+loses `Model`.
+`crates/pun-analyse/tests/fixtures/larastan-types/Type/PunRequireExtendsNarrowingTest.json` and
+`PunRequireExtendsIntersectionsTest.json` cover it against PHPStan 2.3.7 with Larastan 3.15.0.
+
+## The root of a nullsafe isset path
+
+`reconciler/mod.rs` `reconcile_keyed_types()`: the absence check of an isset or `!isset` assertion reads the root
+variable of a nullsafe path without its `?`. The path splitter cuts `$item?->names` into `$item?` and `->names`, and
+`$item?` is never defined, so after `if (empty($item?->names)) return;` the continuing edge was marked impossible
+and the join after the `if` dropped every variable, parameters included (shipfastlabs/pun#140). PHPStan's
+IssetHandler specifies `$item` itself. `formula.rs` `negate_or_synthesize()`: the negation of an `empty()` condition
+gets the access's base clauses, as `get_formula()` already gives a `!empty()`, so the continuing edge has `$item`
+an `Item` and `$item->names` a `non-empty-list<string>`, not `Item|null` and `list<string>`.
+`crates/pun-analyse/tests/nullsafe_empty.rs` covers `empty()` and `!isset()` on a nullsafe property against PHPStan
+2.3.5.
+
+## Every method of a `SoapClient`
+
+`expression/call/method_call.rs` `analyze_undocumented_method_return_type()`: a call that only `__call()` handles,
+on a `SoapClient` or a subclass, returns an explicit `mixed` instead of adding nothing to the call's type (an
+`ErrorType`). PHPStan's
+[`SoapClientMethodsClassReflectionExtension`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Reflection/Php/Soap/SoapClientMethodReflection.php)
+reflects every method of such a class as public, not static, variadic and returning `mixed` (shipfastlabs/pun#141);
+a user class's `__call()` still gives no method. Pun's `rules/class_reflection.rs` `SoapClientMethods` makes the
+method exist for `method.notFound`. `crates/pun-analyse/tests/soap_client.rs` covers it against PHPStan 2.3.5.
+
+## Properties of an unknown class
+
+`resolver/property.rs` `find_property_in_class()`: a property fetch on an object of an unknown class reads as
+`ErrorType`, not `null`. The resolver returned no property, so the fetch took the invalid-path `null`, and after
+`if (! $post instanceof \WP_Post || 'publish' !== $post->post_status) { return; }` with `WP_Post` unknown the
+comparison was always true and the rest of the file unreachable (shipfastlabs/pun#144). PHPStan's
+[`PropertyFetchHandler`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/ExprHandler/PropertyFetchHandler.php#L167)
+finds no property reflection on an unknown class and gives `ErrorType`. Pun's `rules/types/access.rs`
+`property_fetch()` reports `Access to property $x on an unknown class X.`, as PHPStan's `AccessPropertiesCheck` does.
+`crates/pun-analyse/tests/unknown_class_property.rs` covers it against PHPStan 2.3.5 at level max.
+
+## A coalesce on a property of a nullable receiver keeps its right side
+
+`expression/binary/null_coalesce.rs`: the left side of `??` is not surely set when it fetches a property, at any link,
+from a receiver that may be null. IssetabilityResolution::isSet() finds no property reflection on `Inner|null`, so the
+link is maybe set whatever the property's own type, and `$inner->key ?? $fallback` is `string|null`, not `string`
+(shipfastlabs/pun#145, shipfastlabs/pun#174). `crates/pun-analyse/tests/coalesce_nullable_receiver.rs` covers it against
+PHPStan 2.3.5.
+
+## Plugin assertions through a null coalesce accept `InArray`
+
+`invocation/post_process.rs` `resolve_invocation_assertion()`: the coalesce rule above also moves an `InArray`
+assertion to `$a` when `$b` can never be one of its types. Pun's port of StrContainingTypeSpecifyingExtension asserts
+`InArray`, which the false branch does not negate, as PHPStan narrows the haystack only in a true context
+(shipfastlabs/pun#147, shipfastlabs/pun#188). `crates/pun-analyse/tests/str_containing.rs` and
+`crates/pun-analyse/tests/str_containing_false.rs` cover it against PHPStan 2.3.5.
+
+## A `@property` narrowing a parent's templated property
+
+`resolver/property.rs` `DeclaredProperty::declared_type_impl()`: the annotation of a real property comes with the
+class whose docblock carries the tag, and the parent's declared type is resolved in that class, its class templates
+replaced by the class's `@extends` arguments or their defaults, before the check that the annotation narrows it.
+Filament's `CreateRecord` declares `/** @var ?TModel */ public ?Model $record` with `TModel of Model = Model`, so a
+subclass's `@property Product $record` narrows `?Model` and governs the read, as PHPStan's resolved property does
+(shipfastlabs/pun#155). `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunPropertyWriteTest.json` covers it
+against PHPStan 2.3.7 with Larastan 3.15.0.
+
+## Forwarded callbacks of an undocumented call on a union
+
+`expression/call/method_call.rs` `analyze_undocumented_method_return_type()`: when a receiver is a union with more than
+one undocumented method, the inline callbacks each member's provider forwards are combined, every parameter the union
+of the members' types, before the arguments are analysed once. The arguments were analysed with the first member's
+callback types only, so in `'reports.reviews' => fn ($reviews) => $reviews->when(..., fn ($query) => ...)` the inner
+closure took `Builder<Report>` alone where PHPStan's
+[`UnionTypeUnresolvedMethodPrototypeReflection`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Reflection/Type/UnionTypeUnresolvedMethodPrototypeReflection.php)
+gives `Builder<Report>|Builder<Review>` (shipfastlabs/pun#172). The magic method's target is built by the new
+`undocumented_target()`. `crates/pun-analyse/tests/fixtures/larastan-types/Type/PunNestedEagerLoadTest.json` covers it
+against PHPStan 2.3.7 with Larastan 3.15.0.
+
+## Class-string narrowing by an interface that requires the class
+
+`reconciler/assertion_reconciler.rs` `intersect_atomic_with_atomic()`: as for objects (shipfastlabs/pun#137), `class-string<Model>`
+narrowed by `class-string<Commentable>`, an interface marked `@phpstan-require-extends Model`, is
+`class-string<Model&Commentable>`, not `class-string<Commentable>` alone, so two `is_a($class, ..., true)` checks keep
+both classes (shipfastlabs/pun#166).
+
+## A property without a native type compared with `null`
+
+`expression/binary/comparison.rs` `compares_untyped_property_with_null()`: `$object->property === null` (and `!==`)
+is `bool` when the property is declared without a native type, whatever its PHPDoc says, as in PHPStan's
+[`RicherScopeGetTypeHelper::getIdenticalResult()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/RicherScopeGetTypeHelper.php#L56).
+A promoted `public $user` documented `@param \Stringable $user` gave `identical.alwaysFalse` (shipfastlabs/pun#170).
+PHPStan's static property fetches are not covered.
+
+## A for loop's update expressions on the last pass
+
+`statement/loop/mod.rs` `analyze()`: when a pass leaves the loop's types unchanged, the loop stops without walking
+the update expressions again. Upstream walked them once more on the scope after the previous pass's own updates,
+where the condition no longer narrows (`$failure = $failure->getPrevious()` read `$failure` as `Throwable|null`).
+The previous pass already walked them on its body's back edge, entered through the last condition's truthy scope,
+and recorded its issues. That is PHPStan's
+[`ForHandler`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/StmtHandler/ForHandler.php)
+final walk (shipfastlabs/pun#104). `crates/pun-analyse/tests/for_update_narrowing.rs` covers it against PHPStan 2.3.5.
+
+## Remembered calls with variable arguments
+
+`utils/expression/mod.rs` `remembered_arguments()`: a remembered function or method call may also take plain
+variables as arguments, and `get_remembered_function_call_id()` remembers a call of a variable (`$box()`) and of a
+function with by-reference parameters, as MutatingScope::specifyExpressionType() keeps the type of any FuncCall or
+MethodCall a condition narrowed (`$this->get($name) instanceof Box && $this->get($name)->open`, `reset($items)`,
+shipfastlabs/pun#106). The id lists each variable it reads after the arguments' hash (`$this->get#<hash>@name()`, a
+variable callee last: `#<hash>@box()`). `expression/assignment/mod.rs` `forget_stable_method_results()` forgets the
+calls that read a written variable, or a variable bound to it by reference (`remembered_call_reads()`), as
+MutatingScope::invalidateExpression() drops every expression that holds the assigned one. A by-reference argument
+write (`usort($items, ...)`) goes through the same assignment. Other argument expressions (`f($o->name)`) and static
+calls are still not remembered. `assertion.rs` `scrape_assertions()` and `formula.rs`
+`get_boolean_literal_comparison_formula()` keep such a call's own truthiness only when it asserts nothing else, so
+`!is_callable($v)` and `is_string($v) === false` still narrow `$v`.
+
+## Templates of the calling scope are not inferred by a call
+
+`invocation/template_inference.rs` `is_calling_scope_template()`: a call binds no bound to a template of the calling scope
+(one in `Context::type_resolution_context`) that is not one of the callee's own templates. Such a template reaches a
+parameter type through the receiver: `callable($this)` of `Conditionable::when()` called on a `Builder<TRow>` is
+`callable(Builder<TRow>)`, and a closure taking a native `Builder $rows` (`Builder<Model>`) bound `TRow` to `Model`,
+so the `$this` branch of `when()`'s conditional return became `Builder<Model>` (shipfastlabs/pun#125). PHPStan types
+such a template with TemplateTypeArgumentStrategy, and TemplateTypeHelper::resolveTemplateTypes() never resolves an
+argument template. A recursive call still infers its own templates.
+
+## The deferred PHPDoc iterable union
+
+`external/protocol.rs` (derived kind 10) and `invocation/resolver.rs` carry mago-codex's `TDerived::IterableUnion`, a
+PHPDoc union with `X[]` members (see mago-codex's PATCHES.md, shipfastlabs/pun#99).
+
+`plugin/libraries/stdlib/spl/iterator_to_array.rs`: as
+[`IteratorToArrayFunctionReturnTypeExtension`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Type/Php/IteratorToArrayFunctionReturnTypeExtension.php),
+only a `false` `$preserve_keys` makes a list; a flag of unknown value keeps the iterator's key type. Pun registers
+the provider, so `iterator_to_array(\Generator|Order[], false)` is `list<Order>`, read from the intersection's
+`iterable<Order>` that template inference misses.
+
+## Static variables typed from their usages only with bleeding edge
+
+`settings.rs` `static_variables_from_usages`, `statement/static.rs` and `expression/binary/null_coalesce.rs`
+(`is_static_var`): a `static` statement's variables take the types inferred from their usages only with PHPStan's
+bleeding-edge `staticVariablesFromUsages` (Pun's bleeding-edge switch), and one without a default starts as `null`,
+as in
+[`StaticVariableHandler`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/StmtHandler/StaticVariableHandler.php);
+without it every `static` variable not typed by `@var` is `mixed`, default or not. `??` keeps a `static` variable's
+`mixed` only without it; with it the variable is coalesced as any other. A closure's by-reference captures, which
+the same inference types, are typed from their usages either way, as PHPStan's `processClosureScope()` does. `static $box; return $box ??=
+Box::make();` returned `mixed` with bleeding edge (shipfastlabs/pun#112). PHPStan's exclusions (generators, `$$name`,
+`extract()`, `include`, `eval`, by-reference and `global` variables keep `mixed`) are not ported.
+`crates/pun-analyse/tests/bleeding_edge_static_variables.rs` covers it against PHPStan 2.3.5.
+
+## A function another file declares too
+
+`statement/function_like/function.rs` `Function::analyze()`: a declaration that lost its name to another file's
+analyses its body with its own metadata from mago-codex's `shadowed_functions` instead of reporting
+`DuplicateDefinition` and skipping it (shipfastlabs/pun#194). A duplicate in one file is still reported and skipped.
+
+## Object shapes built without template keys
+
+`reconciler/assertion_reconciler.rs` and `external/protocol.rs` build their `TObjectWithProperties` with an empty
+`template_keys`, the field mago-codex's "Object shape keys that name a template" patch adds (shipfastlabs/pun#148):
+an intersected shape and a decoded one carry no keys that name a template.
+
+## Conjunction holders drop a no-op guard
+
+`utils/conditional.rs` `conjunction_holders()`: a holder is not built when its guard's type after its side is true is
+the type it had before (`$count` stays `mixed` while `!is_numeric($count) || ...` is true), as
+ConditionalExpressionHolderRecipe::evaluate() drops a condition that does not change its expression's type. Such a
+guard held on every path, so after a false `(A || B) && (C || D)` the holder narrowed the other group as if it were
+false too (shipfastlabs/pun#202). `crates/pun-analyse/tests/conjunction_falsey_disjunctions.rs` covers it against
+PHPStan 2.3.5.
+
+## Loop passes keep only the entry's conditional holders
+
+`statement/loop/mod.rs` analyzes each later pass of a loop body from the previous pass's end, and
+`BlockContext::forget_iteration_conditions()` in `context/variable_scope.rs` now drops, at the start of each pass,
+the conditional holders the loop's entry did not have. PHPStan starts each pass from the entry scope joined with the
+back edge, and ScopeOps::mergeVariableHolders() keeps only the holders both edges have. The pass kept the holders its
+body built: `if ($piece === '(') { $depth++; }` left "`$depth` is 0 where `$piece` is not `'('`", which the next
+pass's else branch applied again, so `$depth` stayed 0 and `$piece === ')' && $depth > 0` was always false. A foreach
+assigns its value once, before the passes, so the holder survived every pass; a guard the loop never assigns kept it
+too. The foreach's own key-value holders come from the entry and stay.
+`crates/pun-analyse/tests/foreach_iteration_conditions.rs` covers it against PHPStan 2.3.5.
+
+## A property's PHPDoc type that does not fit its native type
+
+`resolver/property.rs` `decide_property_type()`: a real property's PHPDoc type governs its reads and writes only when
+it is a subtype of the native type, after null is removed from the PHPDoc type of a property whose native type cannot
+hold it; otherwise the native type does, as PHPStan's
+[`TypehintHelper::decideType()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Type/TypehintHelper.php#L78)
+decides. It replaces `object_phpdoc_outside_native()`, which did so only for object PHPDoc types on a named-object
+native type. Upstream fell back to the native type only for a few shapes (a native object type with no object in the
+PHPDoc type, a native `void` or `array`), so Lunar's `/** @var null|Collection<TaxBreakdown> */ public ?TaxBreakdown
+$taxBreakdown` read as the collection, also right after a `TaxBreakdown` was assigned (shipfastlabs/pun#198). As in
+`decideType()`, null is also removed from the bound of a PHPDoc that is a lone template, through a chain of templates
+(`TypeCombinator::containsNull()`), an explicit PHPDoc `never` governs, a PHPDoc that was only `null` (also `T of null`)
+gives the native type, and the PHPDoc
+governs when both types are callable (callables, callable strings, arrays with a callable conjunct, `Closure`, objects
+whose class has `__invoke`). The comparison resolves a template to its bound (the comparator does), resolves a native
+`parent` in the declaring class first, and rejects an integer (alone, in `numeric` or as a template bound) where only a
+float is native, a coercion the comparator accepts and `FloatType::isSuperTypeOf()` does not (`fits_native()`). `DeclaredProperty::declared_type_impl()` and
+`resolver/static_property.rs` `find_static_property_in_class()` use it. A PHPDoc type with aliases, references, conditional or derived types
+still governs uncompared, and so does one on a native `parent` that has no parent class where it is declared (a
+trait). Not ported: PHPStan's widening of a native union with its members that do not overlap the PHPDoc type (`/**
+@var int */ public int|string $x` reads as `int|string`), a PHPDoc `callable-array` on a native callable, which
+Mago builds as a list shape without the callable conjunct, and a template bounded by `null` inside a union (`T of
+string|TNull`, `TNull of null`), which `containsNull()` counts as null member by member.
+`crates/pun-analyse/tests/property_phpdoc_native.rs` and `phpdoc_outside_native.rs` cover it against PHPStan 2.3.5.
+
+## A property fetch one branch lacks after the join
+
+`context/variable_scope.rs` `merge_variable_scope_types()` drops a property fetch holder (`$a->b`, `$a?->b`) that some
+continuing branch lacks, as it already drops offset holders. A method call that invalidates the receiver removes the
+holder in that branch, and
+[`MutatingScope::mergeWith()`](https://github.com/phpstan/phpstan-src/blob/95d9e8b0578ebf75439a3744a845ef25417028fa/src/Analyser/MutatingScope.php)
+keeps it with Maybe certainty, which `getType()` does not read, so the property's declared type applies. The join kept
+the other branch's narrowing instead: after `if ($job->status !== 'failed') { $job->finish(); }`, `$job->status` stayed
+`'failed'` and the next `=== 'failed'` was always true (shipfastlabs/pun#163). A property assigned in only one branch
+is read from its declaration too, as PHPStan does.
+`crates/pun-analyse/tests/branch_property_invalidation.rs` covers it against PHPStan 2.3.5.
+
+## array_key_exists() narrowing of the key
+
+`assertion.rs` `add_possible_key_argument_type()`: as ArrayKeyExistsFunctionTypeSpecifyingExtension, a non-constant
+key is narrowed to the array's key type, with its string form when the key may be a string (`int` adds a numeric
+string). Upstream also added `float` and `bool`, since PHP casts them to an offset, so a mixed key read the array back
+with `bool|float|int|string` and `$byCode[$row['code']]` was a possibly invalid key (shipfastlabs/pun#241).
+
+## A remembered function call narrowed by a disjunction
+
+`expression/call/function_call.rs`: the assertions remembered for a function call are applied clause by clause, each
+clause the union of its alternatives' narrowings, as `apply_method_call_assertions()` already does for a method call.
+The loop flattened the clauses, so `in_array(strtolower($scheme), ['http', 'https'], true)` narrowed the call to
+`'http'` and then to `*NEVER*`, and a later `strtolower($scheme) === 'https'` was always false
+(shipfastlabs/pun#259). PHPStan keeps the narrowed call's type (`'http'|'https'` for `trim()`).
+`crates/pun-analyse/tests/remembered_call_in_array.rs` covers it against PHPStan 2.3.5.
+
+## A false file check is not remembered
+
+`expression/call/function_call.rs`: a remembered `is_dir()`, `is_file()` or `file_exists()` call that an earlier
+condition narrowed to `false` keeps its declared `bool`, as PHPStan's `MutatingScope::isSpecifyExpressionTypeNoop()`
+does not specify these calls as `false` (the path may be created in between). In the race-safe
+`! is_dir($d) && ! @mkdir($d, 0700, true) && ! is_dir($d)`, the second `! is_dir($d)` was always true
+(shipfastlabs/pun#261). A `true` result and any other function's `false` are still remembered.
+`crates/pun-analyse/tests/file_check_false_noop.rs` covers it against PHPStan 2.3.5.
+
+## The falsey side of `preg_match()` keeps its subject
+
+`formula.rs` `get_base_formula()`: the formula of a `preg_match()` or `preg_match_all()` call carries a synthetic
+clause, as `get_preg_match_comparison_formula()` gives `preg_match() === 1`, so its negation is a disjunction.
+PHPStan's `PregMatchTypeSpecifyingExtension` specifies the subject (`non-empty-string` for a pattern that cannot match
+an empty string) only in the truthy context. The negated `IsType(non-empty-string)` subtracted nothing from a
+`string`, but on the false branch of `$value === '' || preg_match('/x/', $value)` the subject was already
+`non-empty-string` there and became `*NEVER*` (shipfastlabs/pun#260). The `$matches` of the falsey context still come
+from the call's falsy assertions.
+`crates/pun-analyse/tests/preg_match_falsey_subject.rs` covers it against PHPStan 2.3.5.
+
+## array_filter() with a function's disjunctive assertion
+
+`invocation/array_filter.rs`: a function callback's assertions on one parameter (`@assert-if-true
+=non-empty-string|Stringable $filename`) form one disjunction, unless all are negations, as
+`invocation/post_process.rs` `resolve_invocation_assertion()` builds them for a call. Each member became its own clause
+before, so `array_filter($paths, is_readable(...))` asserted `non-empty-string` and `Stringable` together and gave
+`array{}`. `crates/pun-analyse/tests/fixtures/coverage/array-filter-function-callbacks` covers it against PHPStan 2.3.5
+(shipfastlabs/pun#263).
+
+## Arithmetic with a benevolent union operand
+
+`expression/binary/arithmetic.rs` `benevolent_operand()`: `+`, `-`, `*` and `/` with an operand that is a benevolent
+union (`strtotime()`'s `(int|false)`, `hrtime(true)`'s `(float|int<1, max>)`) give a benevolent union, as
+`InitializerExprTypeResolver::resolveCommonMath()` returns `TypeUtils::toBenevolentUnion()` of the result when either
+side is a `BenevolentUnionType`. `strtotime($entry['start']) + ($entry['days'] * 86400)` was the plain `float|int`, so
+passing it to `date()` was reported (shipfastlabs/pun#245).
+`crates/pun-analyse/tests/fixtures/coverage/benevolent-mixed-builtins` covers it against PHPStan 2.3.5.
+
+## Finally forgets what only the try body asserted
+
+`statement/try.rs`: the finally block's context is cloned from the try body's end, and the throw-point, catch and exit
+scopes merged into it carry only variable types. Its clauses and remembered call results
+(`stable_method_call_assertions`) therefore stayed those of the try body's end, so after
+`if (! is_file($image)) { throw ...; }` a later `is_file($image)` in finally was `true` and `if (is_file($image))`
+always true, where PHPStan's finally scope joins every throw point's scope and reads `bool`. When anything besides the
+try body's end enters finally, it now keeps only the clauses and remembered calls the statement's entry already had
+(shipfastlabs/pun#264). `crates/pun-analyse/tests/finally_throw_points.rs` covers it against PHPStan 2.3.5.
+
+## A branch assignment unties a variable from the statement's entry
+
+`statement/if.rs`: after an `if`, a variable that a branch assigned but whose merged type did not change (`?int`
+assigned an `int` stays `int|null`) loses the clauses the statement's entry knew about it. They were dropped only
+through `remove_descendants()` when the type changed, so `$isFallback = $isFallbackAllowed && $stored === null;
+if ($isFallback) { $stored = 60; }` still tied `$isFallback` to `$stored === null`, and after `if ($stored === null)
+{ return 0; }` `! $isFallback` was reported as always true (shipfastlabs/pun#262). PHPStan's
+`MutatingScope::assignVariable()` drops a conditional expression that depends on the assigned variable.
+`crates/pun-analyse/tests/reassigned_dependency.rs` covers it against PHPStan 2.3.5.
+
+## A union of keys written into a constant shape in a foreach
+
+`expression/assignment/array_assignment.rs` `writes_every_key()`: upstream counts a write through a foreach variable as
+writing every key of its union. As ConstantArrayType::setOffsetValueType(), a union of keys written into a constant
+shape leaves each key optional, so `$v = []; foreach ($ks as $k) { $v[$k] = 1; }` with `$k` `'a'|'b'` is
+`array{}|array{a?: 1, b?: 1}`, and a foreach over a constant list too long to unroll (17 entries or more) gives optional
+keys, not required ones. Into an array that is not a constant shape (`array<string, mixed>`), a foreach variable's keys
+still count as written, which the constant-foreach boundary fixtures rely on.
+`crates/pun-analyse/tests/fixtures/coverage/foreach-union-key-writes/` compares the types with PHPStan 2.3.5.
+`statement/loop/foreach.rs` `unroll_array_mutations()` unrolls a sealed keyed constant array too, not only a list, as
+tryProcessUnrolledConstantArrayForeach does for any constant array of up to 16 entries: `foreach (['category' => ...,
+'plan' => ...] as $param => $allowed) { $selected[$param] = ...; }` sets both keys.
+
+## Ternary remainder of a string without the empty string
+
+`expression/assignment/mod.rs` `ternary_assignment_conditions()`: as TypeCombinator::remove(), a possibly empty string
+arm minus the other arm's `''` is `non-empty-string`. `$n = is_array($s) ? $s['name'] : ''` with `name: string` then
+records that `$n` being a `non-empty-string` proves the truthy arm, so `if ($n === '') { continue; }` leaves `$s` an
+array, as in PHPStan. `crates/pun-analyse/tests/fixtures/coverage/ternary-empty-string-remainder/` compares the types.
+
+## Template bounds that are array shapes
+
+`invocation/template_inference.rs` `open_shapes()`: TemplateTypeTrait::inferTemplateTypes() infers the input when the
+bound's isSuperTypeOf() is not `no`, and a PHPDoc shape bound is maybe a supertype of a shape with more keys. Both bound
+checks of `infer_templates_from_input_and_container_types()` compare the input against the bound with each sealed shape
+given an open `array-key => mixed` tail, so `@template T of array{id: int}` called with `array{id: 1, name: 'x'}` infers
+that input instead of falling back to the bound, and `list<T>` keeps the argument's rows. A missing or mistyped bound key
+still fails the check. `crates/pun-analyse/tests/fixtures/coverage/template-shape-bounds/` compares the inferred types
+and the errors of a missing and a mistyped key with PHPStan 2.3.5.
+
+## Remembered static calls
+
+`utils/expression/mod.rs` `get_remembered_static_method_call_id()` gives a `Name::method()`, `self::`, `static::` or
+`parent::` call an id, the class as written (its resolved name, or the keyword), `::`, the method and the arguments'
+part of `remembered_arguments()`, and `expression/call/static_method_call.rs` remembers the call under it when every
+method it calls is without side effects, as TypeSpecifier::callIsNotPure() treats a StaticCall like a MethodCall, an
+instance method's `parent::method()` too. A check on such a call narrowed only that expression before: `Html::to($c) !== null` left a later
+`Html::to($c)` `string|null`. A write to an argument forgets it through `remembered_call_reads()`, as for function
+calls; a call on a class-string variable keeps no id, and PHPStan does not remember it either.
+`narrow_remembered_call()` in `expression/call/mod.rs` is the narrowing by the remembered assertions that function
+calls, method calls and static calls share. `crates/pun-analyse/tests/remembered_static_calls.rs` covers it against
+PHPStan 2.3.5, and `StrictComparisonOfDifferentTypesRuleTest::testRememberedPossiblyImpureValues` at level 4 leaves
+`gaps.txt`.
+
+## Benevolent template bounds
+
+`invocation/template_inference.rs` `infer_templates_from_input_and_container_types()` builds the bound of a bare
+template from the input's members that no member of the container absorbed, with `TUnion::from_vec()`, which drops
+the benevolent flags. PHPStan's `TemplateTypeTrait::inferTemplateTypes()` binds the template to the received type
+itself, so the bound keeps both ignore flags when the input is benevolent and every member is left: `max(0, $a + $b)`
+with mixed operands is `(array|float|int)`, which passes to an `int` parameter, where it was `array|float|int`. A bound
+of only some members stays a plain union, as PHPStan's filtered `TypeCombinator::union()` is.
+`crates/pun-analyse/tests/benevolent_template_bounds.rs` covers it against PHPStan 2.3.5.
+
+## Templates inferred from an empty array
+
+`invocation/template_inference.rs` `infer_templates_from_input_and_container_types()` infers a template from an empty
+array input (an `array<TValue>` or `iterable<TValue>` container) as PHPStan's explicit never, where it was Mago's
+implicit never. PHPStan's `ConstantArrayType::getIterableKeyType()` and `getIterableValueType()` return
+`new NeverType(true)` for `[]`, and `UnresolvableTypeHelper` only reports an implicit never. `new Box()` with an
+optional `iterable<TValue> $items = []`, like Laravel's `new Collection`, is `Box<*NEVER*>`, and passing
+`[3 => new Box()]` to `array_values()` or a `@template` function no longer reports `argument.unresolvableType`.
+A user function's template return resolved to that explicit never ends the statement, as in PHPStan
+(`firstKey([])` with `@return K`). `invocation/return_type_fetcher.rs` keeps a built-in function's resolved return
+the implicit never it was when that never is the accepting explicit kind and the built-in's own declared return is
+not `never` (a callback's nonaccepting `exit()` through `call_user_func()` still terminates): PHPStan reads built-ins from `functionMap.php`,
+which is not generic where Mago's prelude is, so `array_rand([])`, `max([])` and `array_reduce([], ...)` stay
+reachable.
+`crates/pun-analyse/tests/empty_generic_arguments.rs` covers it, with `value-of<T>` controls that still report and a
+user function and `array_rand([])` for reachability, against PHPStan 2.3.5.
+
+## A string function's literal result narrows its argument
+
+`assertion.rs` `string_function_argument_assertions()`: as IdenticalNarrowingHelper does for `substr()`, `strtolower()`,
+`ucfirst()`, their `mb_` forms and the other functions it lists, `f($x) === 'literal'` with a non-empty literal and a
+string argument narrows `$x` to `non-empty-string`, or `non-falsy-string` when the literal is. A strict `in_array()`
+over a literal array specifies `$needle === $item` per item (InArrayFunctionTypeSpecifyingExtension), so
+`in_array(strtolower($x), ['http', 'https'], true)` narrows `$x` the same way. An argument `$a['k'] ?? ''` narrows its
+left side and sets the key on a shape, when the right side is ruled out (TypeSpecifier::create() for a coalesce).
+`crates/pun-analyse/tests/fixtures/coverage/string-function-literal-narrowing/` compares the types with PHPStan 2.3.5.
+
+## `@var` docblock expansion resolves `$this` and `static` in class scope
+
+`utils/docblock.rs` `get_docblock_variables()` expanded `@var` types with `self_class` set and
+`static_class_type: StaticClassType::None`, so `$this` and `static` inside `@var` tags such as
+`/** @var MorphTo<Model, $this> */` stayed unexpanded (`$this($this)`) instead of resolving to the enclosing class's
+`$this` (`$this(Application)`). That caused return-type mismatches against `@return MorphTo<Model, $this>` and left
+an unexpanded `$this` inside the receiver's type parameters on subsequent chained calls (`shipfastlabs/pun#325`).
+`get_docblock_variables()` now passes `StaticClassType::Object(get_this_type(...))` when inside a class-like scope,
+matching PHPStan and preserving class template parameters and `$this` identity even on final classes.
+`crates/pun-analyse/tests/morph_to_this.rs` covers it against PHPStan 2.3.7.
+
+## A foreach key over an array with a mixed key parameter
+
+`statement/loop/mod.rs` `analyze_iterator()`: an array whose key parameter is mixed (`array<mixed, mixed>`, as
+`is_array()` narrows `mixed` to) iterated `mixed` keys, so `$name.': '` in the loop body reported
+`binaryOp.invalid`. As PHPStan's `ArrayType::getIterableKeyType()`, a mixed key parameter now iterates as the
+benevolent `(int|string)`; precise keys, iterables and a non-iterable `mixed` iterator are unchanged.
+`crates/pun-analyse/tests/foreach_mixed_key.rs` covers it, with `array<string, mixed>` and plain `mixed` controls,
+against PHPStan 2.3.5.
+
+## Spreading an iterable with a mixed key
+
+`expression/array.rs` `handle_variadic_array_element()`: an unpacked `iterable<V>` or `Traversable<V>` has a mixed
+key, which failed the array-key check and was skipped, so `[...$roles]` was `array{}` and `collect([...$roles])`
+inferred `Collection<*NEVER*, *NEVER*>`. As PHPStan's `InitializerExprTypeResolver::getArrayType()`, which degrades
+the literal to a general array with the iterable's key, a mixed key now becomes `array-key`, so the literal is
+`array<V>` and a generic built from it infers `(int|string)` keys and `V`. `crates/pun-analyse/tests/spread_iterable.rs`
+covers it, with int-keyed, string-keyed and wrong-callback controls, against PHPStan 2.4.0.
+
+## `int ** int` ranges and the benevolent `(float|int)`
+
+`expression/binary/arithmetic.rs` `integer_power_result()`: an int raised to a non-negative int range was `int`,
+and to anything else `int|float`, so `intdiv($a, 10 ** $place)` reported `argument.type`. As PHPStan's
+`ExponentiateHelper::exponentiate()` and `IntegerRangeType::exponentiate()`, a range on either side (the other a
+range or a constant) raises the lower bounds and the upper bounds to an int range unless one is a float, and an
+empty range is never (the `**` pair is no longer marked invalid for it); an exponent of 0 gives `1` and of 1 the
+base; anything else is the benevolent `(float|int)` (`benevolent_power()`, also used by `pow()` in
+`plugin/libraries/stdlib/math/pow.rs`). `crates/pun-analyse/tests/integer_power.rs` covers it, with a negative
+exponent range and a float base as controls, against PHPStan 2.4.0.
+
+## `&` keeps its range inside a loop
+
+`expression/binary/arithmetic.rs` `determine_numeric_result()`: inside a loop an operation with a plain `int`
+operand returned `int` before the operator was looked at, so `chr(octdec($x) & 0xFF)` in a `for` reported
+`argument.type`. PHPStan keeps `$x & 0xFF` as `int<0, 255>` in a loop, and a non-negative operand bounds `&`, so
+it cannot grow between iterations: `&` now skips that shortcut. Other operators keep it.
+`crates/pun-analyse/tests/loop_bitwise_and.rs` covers it, with `|` and `>>` in a loop as controls, against PHPStan
+2.4.0.
+
+## An arrow function with a void body returns `void`
+
+`statement/function_like/mod.rs` `analyze_function_like()`: an arrow function's inferred return came from
+`handle_return_value()`, which records a void value as `null`, so `fn ($p) => $this->voidMethod($p)` was
+`Closure(string): null` and did not match a `Closure(string): void` parameter. As PHPStan's `ClosureTypeResolver`,
+which reads the body's `getKeepVoidType()`, the arrow function now records its body's keep-void type when that
+has an actual `void` arm (a raw `mixed` keeps the value type, as `ExpressionResult::getKeepVoidType()` does).
+`crates/pun-analyse/tests/arrow_void_return.rs` covers it, with a `null` body, a nullable call and a declared
+`?int` return as controls, against PHPStan 2.4.0.
+
+## A false `!in_array()` is the call's truthy context
+
+`formula.rs` `negate_or_synthesize()` built the else branch of `if (! in_array($n, $h, true))` by negating the
+negation of the call's clauses. Pun's `in_array()` provider (`crates/pun-analyse/src/rules/in_array.rs`) makes the
+haystack non-empty only in the truthy context, as InArrayFunctionTypeSpecifyingExtension does, so that assertion has
+no negation and the round trip lost it. The negation of `!in_array(...)` is now the call's own formula.
+`crates/pun-analyse/tests/in_array_haystack.rs` covers it, with the falsey branches that keep the haystack as it was,
+against PHPStan 2.4.0.
+
+## A conjunction holder whose offset guard does not narrow
+
+`utils/conditional.rs` `conjunction_holders()` dropped a no-op condition only when the guard was a stored local, so
+`if (! $hex && $spec[1] !== '1') return;` kept a holder "`$spec[1]` is `string` makes `$hex` true" for an offset no
+local held yet. Any later `$spec[1]` type is a `string`, so the holder fired on the false edge of `if ($hex)`, made it
+unreachable and left `$hex` true. As `ConditionalExpressionHolderRecipe::evaluate()` reads the expression's scope
+type, the check now reads the guard through `reconciler::get_scope_type_for_key()`, which falls back to the offset or
+property path's value. `crates/pun-analyse/tests/conjunction_offset_guard.rs` covers it, with a `$s === null` guard
+that still narrows, against PHPStan 2.4.0.
+
+## A match on a coalesce applies each arm to the coalesce itself
+
+`expression/match.rs` `MatchAnalyzer::analyze()` applied an arm's condition to the original subject only for a
+`gettype()`/`get_class()` subject or boolean-literal arms, so a subject with no expression id such as
+`$address['type'] ?? ''` was narrowed only through the synthetic `$-tmp-match-` variable, and a `'num'` arm left
+`?array` nullable. MatchHandler specifies each arm as `$subject === $condition` on the subject itself, so a coalesce
+subject now always takes its original subject assertions: an arm other than the default proves the left side is set.
+`crates/pun-analyse/tests/match_coalesce_subject.rs` covers it, with the default's own arm as a control, against
+PHPStan 2.4.0.
+
+## Calling a Closure that may be impure forgets `$this`'s properties
+
+`invocation/post_process.rs` `clear_object_property_narrowings()` cleared `$this->` narrowings only for an impure
+method on `$this` or a fiber suspension, so `$this->pruned = false; $expression($path);` kept `false` and
+`! $this->pruned` was reported always true. As FuncCallScopeEffectsHelper::applyCallScopeEffects() invalidates
+`$this` (requireMoreCharacters) for a ClosureType with impure points inside a class, a callable target whose
+signature is a non-pure Closure now clears them too; a plain `callable` and a `pure-Closure` keep them, and readonly
+roots stay preserved. `crates/pun-analyse/tests/call_closure_invalidation.rs` covers it against PHPStan 2.4.0.
+
+## An object argument escapes only to a callee with side effects
+
+`invocation/post_process.rs` `clear_object_property_narrowings()` treated every object argument as escaping, and a
+method call on `$this` as `$this` escaping, so `$this->resolvePath($this->context, 'x')` (a private method returning
+a string) wiped the unrelated `$this->data` narrowing. ArgumentsHandler::processArgs() invalidates an object argument
+only when the callee's hasSideEffects() is yes. `callee_has_side_effects()` ports that: a method by
+`method_has_side_effects()`, a function when it returns void, is declared impure or is reflected with side effects,
+and never a closure, which has no callee reflection there. `crates/pun-analyse/tests/call_argument_invalidation.rs`
+covers it, with a void method on `$this` as a control, against PHPStan 2.4.0.
+
+## A call's throw point takes the scope from before the call's invalidation
+
+`invocation/post_process.rs` `post_invocation_metadata()` recorded a call's `variable_throw_scopes` after
+`clear_object_property_narrowings()`, so a catch after `$this->pending = []; try { $this->collect(); }` saw
+`$this->pending` as its declared `list<string>` and missed `booleanAnd.alwaysFalse` and `notIdentical.alwaysFalse`
+on `$this->pending !== []`. MethodCallHandler and FuncCallHandler build the throw point on the scope after the
+arguments and before the call invalidates what it may change, so the throw scopes now come from a snapshot taken
+before the clearing. `crates/pun-analyse/tests/catch_throw_scope.rs` covers it, with a property assigned the tokens as
+a control, against PHPStan 2.4.0.
+
+## Isset narrows the key of every offset in the chain
+
+`assertion.rs` (`Construct::Isset`): upstream adds `$key: InArray(<possible keys>)` only for the outermost offset of
+`isset($a[$key])`. PHPStan's `DefaultNarrowingHelper::createIssetTruthyChainTypes()` walks the whole chain, so
+`isset(self::WIDTHS[$type][$size])` also narrows `$type` to the keys of `self::WIDTHS`, and the read after it no
+longer reported `offsetAccess.notFound`. Each variable key in the chain now gets the same assertion under the same
+conditions; the false branch still narrows no key. `crates/pun-analyse/tests/nested_isset_keys.rs` covers it, with a
+false-branch and a literal-inner-key control, against PHPStan 2.3.5.
+
+## The subject of `instanceof Name` keeps its native type
+
+ImpossibleInstanceOfRule with `treatPhpDocTypesAsCertain: false` reads `$scope->getNativeType($node->expr)`, and the
+native lane had no type for that subject in two cases:
+
+- `native.rs` `before_expression()` dropped the native locals at every `instanceof`. An `instanceof` whose class is a
+  name (which the analyzer does not walk) is now a supported shape, so its subject records a native type. The
+  `instanceof` itself still has no native value (`binary_type()` finds none for the class), so the native locals end
+  after it as before.
+- `native.rs` `parameter_types()` gave no native parameters to a function or method whose body is a single
+  `return`, because `scanner/assertion_inference.rs` infers `if_true_assertions` for it and `supported_function()`
+  rejects conditional assertions. Those inferred assertions tell callers about the arguments and do not change the
+  parameters inside the body, so `parameter_types()` now accepts them (`assertions_inferred`); explicit
+  `@phpstan-assert-if-true` tags are still rejected, and `function_continuation()` and `function_return_type()` are
+  unchanged.
+
+`crates/pun-analyse/tests/dead_code.rs` (`instanceof_reads_native_types_when_phpdoc_types_are_not_certain`) covers
+both, with a PHPDoc-typed subject as the control, against PHPStan 2.3.5.
+
+## The receiver of a nullsafe method call keeps its native type
+
+NullsafeMethodCallRule with `treatPhpDocTypesAsCertain: false` reads the called-on native type, and `native.rs`
+`before_expression()` dropped the native locals at every `?->` call, so a receiver such as an `Item $item` parameter
+had no native type. An argument-less `?->name()` call is now a supported shape, as an argument-less `->name()` call
+is: its receiver records a native type. The call itself still has no native value (`after_expression()` finds none),
+so the native locals end after it as before.
+
+`crates/pun-analyse/tests/dead_code.rs` (`comparisons_calls_and_flow_read_native_types_when_phpdoc_types_are_not_certain`)
+covers it, with a receiver typed by a `@return` tag as the control, against PHPStan 2.3.5.

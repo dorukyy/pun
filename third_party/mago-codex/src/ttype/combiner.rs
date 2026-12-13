@@ -1022,6 +1022,12 @@ fn scrape_type_properties(
                                 *is_optional = true;
                             }
 
+                            // Pun: the list absorbs `array{}`, but a keyed array combined earlier stays
+                            // (`string|array<mixed>|null` cast to `array` is `array<mixed>`, mago-codex's PATCHES.md).
+                            if had_previous_keyed_array {
+                                continue;
+                            }
+
                             had_previous_keyed_array = false;
                             combination.flags.remove(CombinationFlags::HAS_KEYED_ARRAY);
                             combination.flags.remove(CombinationFlags::KEYED_ARRAY_KNOWN_NON_LIST);
@@ -1208,6 +1214,11 @@ fn scrape_type_properties(
     }
 
     if let TAtomic::Object(TObject::Named(named_object)) = &atomic {
+        // Pun: a generic class written without its arguments, as the expander fills them
+        // (`FROM_UNSPECIFIED_TEMPLATE`) or leaves them out
+        let is_raw = |object: &crate::ttype::atomic::object::named::TNamedObject| {
+            object.get_type_parameters().is_none_or(|parameters| parameters.iter().all(TUnion::from_unspecified_template))
+        };
         let fq_class_name = named_object.get_name();
         let intersection_types = named_object.get_intersection_types();
 
@@ -1225,7 +1236,8 @@ fn scrape_type_properties(
             let variances = codebase.get_class_like(fq_class_name.as_bytes()).map(|metadata| &metadata.template_variance);
             for existing in &mut combination.named_objects {
                 let TAtomic::Object(TObject::Named(object)) = existing else { continue };
-                if object.name != fq_class_name || object.is_exact || object.is_static != named_object.is_static
+                if object.name != fq_class_name || is_raw(object) != is_raw(named_object) || object.is_exact
+                    || object.is_static != named_object.is_static
                     || object.is_this != named_object.is_this || object.has_intersection_types()
                     || object.subtracted_type.is_some() || object.variances != named_object.variances {
                     continue;
@@ -1263,6 +1275,27 @@ fn scrape_type_properties(
             if let TAtomic::Object(TObject::Named(existing_object)) = &existing_type {
                 let existing_name = existing_object.get_name();
 
+                // Pun: a generic class written without its arguments is PHPStan's plain ObjectType, a supertype of
+                // every GenericObjectType of that class, so TypeCombinator::union() keeps the raw one whichever comes
+                // first (`$raw ?? collect()` is `Collection`, not `Collection<(int|string), mixed>`)
+                if existing_name.as_bytes().eq_ignore_ascii_case(fq_class_name.as_bytes())
+                    && is_raw(named_object) != is_raw(existing_object)
+                    && intersection_types.is_none()
+                    && !existing_object.has_intersection_types()
+                    && named_object.subtracted_type.is_none()
+                    && existing_object.subtracted_type.is_none()
+                    && named_object.is_static == existing_object.is_static
+                    && named_object.is_this == existing_object.is_this
+                    && !named_object.is_exact
+                    && !existing_object.is_exact
+                {
+                    if is_raw(named_object) {
+                        types_to_remove.push(index);
+                        continue;
+                    }
+                    return;
+                }
+
                 if intersection_types.is_some() || existing_object.has_intersection_types()
                     || named_object.subtracted_type.is_some()
                     || existing_object.subtracted_type.is_some()
@@ -1271,6 +1304,16 @@ fn scrape_type_properties(
                     || named_object.is_exact || existing_object.is_exact
                     || named_object.has_type_parameters() || existing_object.has_type_parameters() {
                     if is_atomic_intersection_contained_by(existing_type, &atomic, codebase) {
+                        // Pun: an interface that requires a class (`@phpstan-require-extends Tag`) is expanded to
+                        // `TagContract&Tag`, which equals `Tag`; PHPStan's union keeps the interface, so the
+                        // intersection stays when the plain object is also contained by it
+                        if existing_object.has_intersection_types()
+                            && !named_object.has_intersection_types()
+                            && is_atomic_intersection_contained_by(&atomic, existing_type, codebase)
+                        {
+                            return;
+                        }
+
                         types_to_remove.push(index);
                         continue;
                     }
@@ -1761,7 +1804,9 @@ fn combine_string_scalars(left: TString, right: TString, codebase: &CodebaseMeta
             {
                 return Some(TString::general_with_props(false, false, false, false, other.casing));
             }
-            if value == b"0" && other.get_known_literal_value().is_none() && other.is_truthy() {
+            // Pun: PHPStan absorbs `'0'` only by dropping an explicit non-falsy-string accessory
+            // (`TypeCombinator::downgradeNonFalsyStringToNonEmpty()`); a callable string is truthy without one.
+            if value == b"0" && other.get_known_literal_value().is_none() && other.is_truthy() && !other.is_callable {
                 other.is_truthy = false;
                 other.is_non_empty = true;
                 return Some(other);

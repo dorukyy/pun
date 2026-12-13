@@ -426,17 +426,36 @@ pub(super) fn signature_super(ours: &Signature, b: &Type, accept: Option<bool>) 
 }
 
 pub(super) fn specialize_signature(ours: &Signature, theirs: &Signature) -> Signature {
-    let mut map = TemplateMap::default();
-    for (i, param) in theirs.params.iter().enumerate() {
-        let received = if param.variadic {
-            Some(union(
-                ours.params.iter().skip(i).map(|p| p.ty.clone()).collect(),
-            ))
-        } else {
-            ours.params.get(i).map(|p| p.ty.clone())
+    // GenericParametersAcceptorResolver::resolve() keys the argument types by parameter name, so parameters that share
+    // a name (the unnamed ones of a PHPDoc `Closure(T, int)` are all ``) all receive the last such argument's type
+    let mut named: Vec<(&str, Type)> = Vec::new();
+    for (i, p) in ours.params.iter().enumerate() {
+        let (name, ty) = match theirs.params.get(i) {
+            Some(param) => (param.name.as_str(), p.ty.clone()),
+            None => match theirs.params.last() {
+                Some(last) if last.variadic => {
+                    let ty = match named.iter().find(|(n, _)| *n == last.name) {
+                        Some((_, existing)) => union(vec![existing.clone(), p.ty.clone()]),
+                        None => p.ty.clone(),
+                    };
+                    (last.name.as_str(), ty)
+                }
+                _ => continue,
+            },
         };
-        if let Some(received) = received {
-            map = map.union(infer_template_types(&param.ty, &received));
+        match named.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, existing)) => *existing = ty,
+            None => named.push((name, ty)),
+        }
+    }
+    let mut map = TemplateMap::default();
+    for param in &theirs.params {
+        match named.iter().find(|(n, _)| *n == param.name) {
+            Some((_, received)) => map = map.union(infer_template_types(&param.ty, received)),
+            None if param.variadic => {
+                map = map.union(infer_template_types(&param.ty, &union(vec![])));
+            }
+            None => {}
         }
     }
     let map = map.with_errors(&theirs.templates.iter().collect::<Vec<_>>());
@@ -749,7 +768,8 @@ pub(super) fn valid_variance(a: &Type, b: &Type, declared: &str, strict: bool) -
             };
             if matches!(b, Type::Never(_))
                 || (!strict
-                    && (matches!(**a, Type::Mixed { .. }) || matches!(b, Type::Mixed { .. })))
+                    && (matches!(**a, Type::Mixed { .. } | Type::SubtractedMixed { .. })
+                        || matches!(b, Type::Mixed { .. } | Type::SubtractedMixed { .. })))
             {
                 return Tri::Yes;
             }
@@ -761,7 +781,13 @@ pub(super) fn valid_variance(a: &Type, b: &Type, declared: &str, strict: bool) -
         }
         (_, Type::Projection(..)) => Tri::No,
         (_, Type::Never(_)) => Tri::Yes,
-        (Type::Mixed { .. }, _) | (_, Type::Mixed { .. }) if !strict => Tri::Yes,
+        // A narrowed `mixed~T` is still PHPStan's `MixedType` here.
+        (Type::Mixed { .. } | Type::SubtractedMixed { .. }, _)
+        | (_, Type::Mixed { .. } | Type::SubtractedMixed { .. })
+            if !strict =>
+        {
+            Tri::Yes
+        }
         (Type::Benevolent(_), _) if !strict && !is_super_type_of(a, b).no() => Tri::Yes,
         (_, Type::Benevolent(_)) if !strict && !is_super_type_of(b, a).no() => Tri::Yes,
         _ if declared == "covariant" => is_super_type_of(a, b),
@@ -769,11 +795,32 @@ pub(super) fn valid_variance(a: &Type, b: &Type, declared: &str, strict: bool) -
         (Type::Template(a), Type::Template(b)) if a.name == b.name && a.scope == b.scope => {
             Tri::Yes
         }
-        (Type::Mixed { .. }, _) => Tri::Yes,
+        (Type::Mixed { .. } | Type::SubtractedMixed { .. }, _) => Tri::Yes,
         (Type::Benevolent(_), _) if !is_super_type_of(a, b).no() => Tri::Yes,
         (_, Type::Benevolent(_)) if !is_super_type_of(b, a).no() => Tri::Maybe,
-        (_, Type::Mixed { .. }) => Tri::Maybe,
-        _ => Tri::from(a == b),
+        (_, Type::Mixed { .. } | Type::SubtractedMixed { .. }) => Tri::Maybe,
+        _ => Tri::from(a == b || implicit_mixed(a) == implicit_mixed(b)),
+    }
+}
+
+/// For PHPStan's `Type::equals()`: MixedType::equals() ignores whether a `mixed` is explicit, so `array` equals
+/// `array<mixed>`, and ObjectShapeType::equals() looks its properties up by name, so their order does not matter.
+fn implicit_mixed(t: &Type) -> Type {
+    match t {
+        Type::Mixed { .. } => Type::Mixed { explicit: false },
+        Type::SubtractedMixed { excluded, .. } => Type::SubtractedMixed {
+            explicit: false,
+            excluded: Box::new(implicit_mixed(excluded)),
+        },
+        Type::ObjectShape(properties) => {
+            let mut properties: Vec<_> = properties
+                .iter()
+                .map(|(name, t, optional)| (name.clone(), implicit_mixed(t), *optional))
+                .collect();
+            properties.sort_by(|a, b| a.0.cmp(&b.0));
+            Type::ObjectShape(properties)
+        }
+        t => t.traverse(&implicit_mixed),
     }
 }
 

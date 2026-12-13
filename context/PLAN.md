@@ -18,7 +18,7 @@ The latest release is v0.3.2.
 - **Priorities, in order:** (1) release tags reach Packagist (§3 Step 5); (2) finish analyse level 0 and levels 1-10;
   (3) the 17 new lint rules; (4) `pun check` in one pass; (5) perf rounds.
 - **Waiting on Pushpak:** the `needs Pushpak` rows in §3 (audit 26, the Packagist hook, `[phpstan-parameters]`,
-  Laravel attributes batch 8, the six rules Rector 2.9.2 deprecates, and the others marked so).
+  Laravel attributes batch 8, and the others marked so).
 
 ## 1. This folder
 
@@ -166,6 +166,15 @@ All from Pushpak unless marked "assistant's call"; dated 2026-10-17 unless given
   and the Pest plugin is ported, except the ones upstream deprecates and Rector's post-processors (not rules). Rules
   outside the eight sets join the groups their upstream set names; Symfony and Doctrine rules run only when
   `[extensions]` turns that ecosystem on, and the downgrade rules only when you name their group (they undo modernize).
+- **Lint rules are Pun's own, based on Rector 2.9.2** (Pushpak, 2026-11-28; narrows "One-to-one with upstream" and
+  "All of Rector but its deprecated rules" for lint): a lint rule changes only in a Pun release, with a changelog
+  entry, not when Rector releases. A Rector bump is optional: read its changelog and take a change one rule at a time
+  when it fixes a real bug; skip changes that hurt Laravel (Rector 2.9.2's removal of an anonymous class's empty
+  methods, which deletes a migration's `down()`, shipfastlabs/pun#189). `rector/*` sets are frozen the same way, and
+  only `pun migrate` writes them. Rector names are append-only: `rules/rector-classes.txt` lists every Rector class
+  mapping.toml has ever had and `check-rule-mapping.py` fails when one loses its entry, so a rector.php from any Rector
+  2.x version migrates. A rule Rector deprecates after Pun ported it stays a Pun rule, and its Rector name still maps
+  to it (the six Rector 2.9.2 deprecates).
 - **All lint rules are 1.0** (2026-10-26): the PHPUnit and Pest lint rules and the lint rules in no set are part of the
   1.0 bar. mapping.toml has no `later` flag.
 - **Analyse without Pest or PHPUnit support for 1.0** (2026-10-18): test files are analysed like any other PHP code,
@@ -239,7 +248,7 @@ All from Pushpak unless marked "assistant's call"; dated 2026-10-17 unless given
 - **Extensions** (2026-11-15, plan/extensions.md): Laravel, Pest and PHPUnit support sits behind one Rust `Extension`
   trait, compiled in. A project turns them on only in pun.toml's `[extensions]`; `pun extension list` shows which are
   on and why. Mockery, Livewire, Filament and the like come later as extensions.
-- **Mago** from crates.io, pinned `=1.61.0`, bumped together; mago-analyzer, mago-codex, mago-syntax and
+- **Mago** from crates.io, pinned `=1.65.1`, bumped together; mago-analyzer, mago-codex, mago-syntax and
   mago-phpdoc-syntax are vendored with patches in `third_party/`, each with its PATCHES.md.
 - **FrankenPHP** (for the later `pun run`): link libphp through a Rust SAPI first, FrankenPHP later (assistant's call).
 
@@ -300,7 +309,6 @@ Done: the gate passed at ea7a84bc2d4c4f4b90ad177d911e6ade3accf253.
 | --- | --- |
 | format 6: swap `vendor/bin/pint` for Pun in Pinkary's CI | todo |
 | audit 26: pun-cli/src/agent.rs keeps the agent `MODE: OnceLock` (set once before any output, like a logger). The alternative, an `OutputMode` passed down from main, reaches init.rs, migrate.rs and every reporter. Default: keep the global | needs Pushpak |
-| format 7 follow-up: `"header_comment": true` (no `header`) is a pun.toml config error (exit 2) in Pun; Pint configures it and reports `[header_comment] Configuration is required.` as an error on every file | todo |
 | init 4: one `pun check`, then offer fix and baseline | todo |
 
 **Gate:** the Pinkary CI swap from `vendor/bin/pint` to Pun.
@@ -473,7 +481,6 @@ Left for 1.0: the rule docs content (below), name checks, signing and publishing
 
 | Work | Status |
 | --- | --- |
-| Rector 2.9.2 deprecates six rules Pun ports (their refactor() throws): `NewlineAfterStatementRector` (`lint/style/require-statement-padding`, lint-strict preset; also out of Rector's coding-style set), `FuncCallToConstFetchRector` (`lint/refactor/replace-function-with-constant`, out of coding-style too), `RenameStringRector`, `StaticCallToNewRector`, `WrapReturnRector` and `AttributeKeyToClassConstFetchRector` (`lint/refactor/rename-string`, `replace-static-with-new`, `wrap-return`, `replace-attribute-value-with-constant`). §2 "One-to-one with upstream" says a rule upstream deprecates is not supported. Kept for now as `pun_only` rules, with the Rector entries `unsupported`. The other option: delete the six rules (a pun.toml naming one becomes a config error) | needs Pushpak |
 | tests: crates/pun-phpstan/tests/php.rs `php_helpers` fails on macOS on two error offsets (`/a)/` gives 2, PHP 1; `/(?<1a>x)/` gives 4, PHP 3); the linked pcre2 likely differs from PHP's PCRE2 | todo |
 | CI: CLI polish item 7 (`script` check in CI, skip message in tests/migrate.rs) | todo (stopped by Pushpak) |
 | harness: lint and analyse modes (plan/foundations.md §2 Build 2-3; pun-harness has only `format`) | todo |
@@ -482,6 +489,10 @@ Left for 1.0: the rule docs content (below), name checks, signing and publishing
 | audit fixers-messages follow-up: run scripts/cli-parity.sh on a bad fixer config to confirm the reworded configure errors end to end | todo |
 | analyse (dev-null.sh, level max, Larastan 3.14): with `[analyse] bleeding-edge = true` Pun and PHPStan 2.3.5 both report 0 errors. Left: without bleeding edge, OnboardingController misses `return.unusedType` (line 50) and prints `non-empty-array<mixed>` for `non-empty-array` (line 66); bleeding edge's sealed/unsealed array shapes (tests/fixtures/bleeding-edge a.php); per-call closure return inference (`$g(1); $g(2)`); on pinkary, an unused `$a` from `[$a, $b] = explode()` and an extra `function.alreadyNarrowedType` on `flatMap(fn (): array => $disk->allFiles())` | todo |
 | perf: analyse is slower than a warm PHPStan result cache and 1.8-2.7x slower than Mago's analyser on larastan, laravel-framework and laravel-pint (faster on pinkary); targets for the perf rounds | todo |
+| perf analyse 1 (2026-12-06, Pushpak): find the slow mago-analyzer patch. WordPress's `wp-includes/ID3/module.audio-video.matroska.php` (35 switches) is about 15x slower in Pun's analyser than in Mago at every level, since v0.4.0; Pun's hooks, observations and extensions explain little of it. Bisect the PATCHES.md patches (likely switch or loop handling) on that file, fix or upstream the slow one, and keep the file as a speed regression fixture | todo |
+| perf analyse 2: the rule walk (`rules/driver.rs` `walk`) costs more CPU than the analyser's main pass. Profile the per-file setup rebuilt every time (`typed_expressions` from about 15 collectors, the registry, comments) and rules that re-walk the AST; fold the extra `infer::analyse` runs (`include_file.rs`, `arrays.rs`, `dead_code/conditions.rs`) into the main pass where possible | todo |
+| perf release: try fat LTO with `codegen-units = 1` (Mago's release profile) for `dist`, measuring run time and release build time | todo |
+| perf direction: the lasting speedup is running on upstream Mago with the hooks Mago's maintainer offered instead of a patched fork; perf analyse 1 and 2 are interim work | todo |
 | perf lint: if the pun-lint tree walk grows with more rules, skip leaf node kinds no rule targets (about 28% of nodes: DirectVariable, Keyword, LocalIdentifier, Terminator, LiteralString); under 3% today. A larger win needs a cheaper tree walk in Mago, or rules that do not need a full ancestor stack | todo |
 | perf lint: when the Mago crates are bumped, rerun crates/pun-lint/tests/walk.rs; if Mago adds a node type, add a hook line in the walker macro and a fixture snippet (the test's count of 221 node types flags a missing one) | todo |
 | perf lint: if pun-cli gives pun-lint a mago_database File per source, call parse_file_borrowed_with_settings on it directly and drop the unsafe lifetime extension in `Linter::check` | todo |
@@ -493,7 +504,7 @@ Left for 1.0: the rule docs content (below), name checks, signing and publishing
 | perf analyse: a lexer-aware name scan (code names plus docblocks only) would load about 8% fewer files on Pinkary; skipping vendor method bodies would load about 17% fewer, but Mago infers assertions from single-return bodies, so it needs a parity plan | todo |
 | coverage: the php_block_formatting.rs:221 exclusion in reports/COVERAGE.md is keyed by line number and moves with any edit above it; key it by something stable | todo |
 | coverage: measure punphp (pun-cli) on Linux; migrate::announce's decline branch is reached only by the Linux-only pty tests | todo |
-| audit item 46 follow-up: Pun/use_specific_expectations (like its sibling Pest rules) skips `namespace\expect(..)`, which Mago fixes in the global namespace; decide whether all Pest rules should accept it | todo |
+| audit item 46 follow-up: `pest/prefer-specific-expectations` (like its sibling Pest rules) skips `namespace\expect(..)`, which Mago fixes in the global namespace; decide whether all Pest rules should accept it | todo |
 | fixers: switch_continue_to_break decodes `continue 0X1F;` as octal because it checks only lowercase `0x`/`0b`; upstream does the same, so keep it unless upstream changes | todo |
 | audit item 55 follow-up: switch to_fixer's `{at}: ` prefix and constraint::lowest's 'invalid constraint' prefix to `.with_context` once pun-cli/src/watch.rs prints `{e:#}` | todo |
 | tests: crates/pun-cli/tests/cli.rs and output.rs fake read errors with mode 000; assert the error only when std::fs::read really fails | todo |

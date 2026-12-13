@@ -254,7 +254,8 @@ pub(in super::super) fn property_fetch(
     object: &Expression,
     selector: &ClassLikeMemberSelector,
     nullsafe: bool,
-    allowed: bool,
+    // `None` for a fetch being assigned: only its unknown classes are reported
+    allowed: Option<bool>,
 ) {
     if !c.checks_expression(object) || !nullsafe && is_this(object) {
         return;
@@ -265,22 +266,42 @@ pub(in super::super) fn property_fetch(
     let name = String::from_utf8_lossy(id.value).into_owned();
     let property = format!("${name}");
     let property = property.as_bytes();
+    // as for a method call: a `?->` earlier in the chain removes only the null it may short-circuit to
+    let short_circuit = c.type_of(object).is_some_and(|t| t.has_nullsafe_null());
     let ty = c.phpstan_type(object).map(|t| {
-        if nullsafe || super::super::assign::contains_nullsafe(object) {
+        if nullsafe {
             super::receivers::non_null(t)
+        } else if short_circuit && super::super::assign::contains_nullsafe(object) {
+            t.remove_null()
         } else {
             t
         }
     });
+    let mut unknown = Vec::new();
     let found = {
         let c = &*c;
-        c.find_type_to_check_of(ty, &|t| {
-            c.can_access_properties(t).yes()
-                && (c.has_property(t, property, false).yes()
-                    || c.has_property(t, property, true).yes())
+        ty.and_then(|ty| {
+            c.find_in(
+                c.levels(),
+                ty,
+                &|t| {
+                    c.can_access_properties(t).yes()
+                        && (c.has_property(t, property, false).yes()
+                            || c.has_property(t, property, true).yes())
+                },
+                Some(&mut unknown),
+            )
         })
     };
-    let Some(t) = found else {
+    for class in unknown {
+        c.report(
+            span,
+            "class.notFound",
+            format!("Access to property ${name} on an unknown class {class}."),
+            Some(super::super::DISCOVERING_SYMBOLS_TIP),
+        );
+    }
+    let (Some(t), Some(allowed)) = (found, allowed) else {
         return;
     };
     let describe = |c: &Checker, t: &Type| {
@@ -373,9 +394,13 @@ pub(in super::super) fn property_fetch(
     ) {
         return;
     }
+    // ClassReflection::getProperty(): a native property the scope cannot read leaves the read to a `@property` tag or
+    // an extension's property (Larastan's relation `changes` beside Model's protected `$changes`)
     let tagged = t.object_class_names().iter().any(|n| {
         matches!(c.class_like(n), Lookup::Found(k)
-            if k.magic_property_ids.contains_key(&word(property)) && property_access::allows_dynamic_properties(c, k))
+            if property_access::allows_dynamic_properties(c, k)
+                && (k.magic_property_ids.contains_key(&word(property))
+                    || (c.class_reflection_extensions()).any(|e| e.has_property(c, k, property))))
     });
     if tagged {
         return;

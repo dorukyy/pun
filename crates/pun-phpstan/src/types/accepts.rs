@@ -273,6 +273,13 @@ pub fn accepts_with(a: &Type, b: &Type, strict: bool, sm: StrictMixed) -> Tri {
         T::ConstArray(c) if c.unsealed.is_none() && !matches!(b, T::ConstArray(_)) => {
             our_keys(c, b, strict, sm)
         }
+        T::ConstArray(c) if c.unsealed.is_none() => match b {
+            T::ConstArray(theirs) if theirs.unsealed.is_none() => {
+                const_array_keys(c, theirs, strict, sm)
+            }
+            _ => is_super_type_of(a, b),
+        },
+        T::ConstArray(c) if !matches!(b, T::Intersection(_)) => unsealed(c, b, strict, sm),
         T::Iterable(key, item) => {
             if b.is_constant_array().yes() && b.is_iterable_at_least_once().no() {
                 return Tri::Yes;
@@ -387,6 +394,89 @@ fn our_keys(c: &super::ConstArray, b: &Type, strict: bool, sm: StrictMixed) -> T
         result = result.and(accepts);
     }
     result.and(b.is_array())
+}
+
+/// `ConstantArrayType::checkOurKeys()` with a constant array: each of our offsets accepts the value at the same
+/// offset, so `array{quantity: float}` accepts `array{quantity: int}`.
+fn const_array_keys(
+    c: &super::ConstArray,
+    theirs: &super::ConstArray,
+    strict: bool,
+    sm: StrictMixed,
+) -> Tri {
+    let mut result = Tri::Yes;
+    for (i, (key, value)) in c.keys.iter().zip(&c.values).enumerate() {
+        let optional = c.is_optional_key(i);
+        let Some(j) = theirs.keys.iter().position(|k| k == key) else {
+            if optional {
+                continue;
+            }
+            return Tri::No;
+        };
+        if theirs.is_optional_key(j) && !optional {
+            result = result.and(Tri::Maybe);
+        }
+        let accepts = accepts_with(value, &theirs.values[j], strict, sm);
+        if accepts.no() {
+            return Tri::No;
+        }
+        result = result.and(accepts);
+    }
+    result
+}
+
+/// `ConstantArrayType::accepts()` for a shape with a `...` part: our offsets as for any shape, then a sealed shape
+/// takes only a constant array without extra keys, and an unsealed one takes the extra keys and values of the other
+/// array, or its key and value types when it is not a constant array.
+fn unsealed(c: &super::ConstArray, b: &Type, strict: bool, sm: StrictMixed) -> Tri {
+    let Some((key, value)) = &c.unsealed else {
+        return Tri::No;
+    };
+    let theirs = match b {
+        Type::ConstArray(theirs) => Some(theirs),
+        _ => None,
+    };
+    let mut result = match theirs {
+        Some(theirs) => const_array_keys(c, theirs, strict, sm),
+        None => our_keys(c, b, strict, sm),
+    }
+    .and(b.is_array());
+    if result.no() {
+        return result;
+    }
+    let Some(theirs) = theirs else {
+        if c.is_unsealed().no() {
+            return Tri::No;
+        }
+        return result
+            .and(accepts_with(key, &b.iterable_key_type(), strict, sm))
+            .and(accepts_with(value, &b.iterable_value_type(), strict, sm));
+    };
+    let extra = theirs
+        .keys
+        .iter()
+        .zip(&theirs.values)
+        .filter(|(k, _)| !c.keys.contains(k));
+    if c.is_unsealed().no() {
+        return if extra.count() > 0 || !theirs.is_unsealed().no() {
+            Tri::No
+        } else {
+            result
+        };
+    }
+    for (k, v) in extra {
+        result = result
+            .and(accepts_with(key, k, strict, sm))
+            .and(accepts_with(value, v, strict, sm));
+    }
+    if let Some((k, v)) = &theirs.unsealed
+        && !theirs.is_unsealed().no()
+    {
+        result = result
+            .and(accepts_with(key, k, strict, sm))
+            .and(accepts_with(value, v, strict, sm));
+    }
+    result
 }
 
 fn string_accepts(a: &Type, b: &Type, strict: bool) -> Tri {

@@ -557,6 +557,130 @@ fn phpstan_without_vendor_is_left() {
 }
 
 #[test]
+fn phpstan_php_include_pun_cant_read_is_named_and_skipped() {
+    let d = project(
+        "unreadable-php-include",
+        &[
+            (
+                "phpstan.neon",
+                "includes:\n    - ./dirs.php\nparameters:\n    level: 5\n",
+            ),
+            (
+                "dirs.php",
+                "<?php\n\nreturn ['parameters' => ['laravel' => ['migrationDirectories' => [dirname(__DIR__).'/m']]]];\n",
+            ),
+        ],
+    );
+    let (out, err, code) = pun(&d, &["migrate", "--yes"]);
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
+    assert!(
+        out.starts_with(" ok phpstan.neon  -> [analyse] preset phpstan/level_5, "),
+        "{out}"
+    );
+    assert!(
+        out.contains("\n ! Not migrated\n   a PHP config Pun can't read (unexpected \"dirname(__DIR__).'/m\" on line 3); its parameters are not migrated\n     dirs.php\n"),
+        "{out}"
+    );
+    assert!(read(&d, "pun.toml").contains("preset = \"phpstan/level_5\"\n"));
+
+    let d = project(
+        "unreadable-nested-php-include",
+        &[
+            (
+                "phpstan.neon",
+                "includes:\n    - a.php\nparameters:\n    level: 5\n",
+            ),
+            (
+                "a.php",
+                "<?php\n\nreturn ['includes' => [__DIR__.'/b.php']];\n",
+            ),
+            (
+                "b.php",
+                "<?php\n\nreturn ['parameters' => ['laravel' => ['migrationDirectories' => [dirname(__DIR__).'/m']]]];\n",
+            ),
+        ],
+    );
+    let (out, err, code) = pun(&d, &["migrate", "--yes"]);
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
+    assert!(
+        out.contains("\n   a PHP config Pun can't read (unexpected \"dirname(__DIR__).'/m\" on line 3); its parameters are not migrated\n     b.php\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn phpstan_parameter_from_a_skipped_php_include_names_it() {
+    let d = project(
+        "parameter-from-unreadable-php",
+        &[
+            (
+                "phpstan.neon",
+                "includes:\n    - dirs.php\nparametersSchema:\n    supportDir: string()\nparameters:\n    level: 5\n    scanDirectories:\n        - %supportDir%\n",
+            ),
+            (
+                "dirs.php",
+                "<?php\n\nreturn ['parameters' => ['supportDir' => dirname(__DIR__).'/support']];\n",
+            ),
+        ],
+    );
+    let (_, err, code) = pun(&d, &["migrate", "--yes"]);
+    assert_eq!(
+        (err.as_str(), code),
+        (
+            "x can't read phpstan.neon as a PHPStan config: Missing parameter 'supportDir'. Pun skipped dirs.php (unexpected \"dirname(__DIR__).'/s\" on line 3), a PHP config it can't read.\n",
+            Some(2)
+        )
+    );
+}
+
+#[test]
+fn phpstan_php_baseline_is_not_reported_as_unreadable() {
+    let d = project(
+        "php-baseline",
+        &[
+            (
+                "phpstan.neon",
+                "includes:\n    - phpstan-baseline.php\nparameters:\n    level: 5\n",
+            ),
+            (
+                "phpstan-baseline.php",
+                "<?php\n\nreturn ['parameters' => ['ignoreErrors' => []]];\n",
+            ),
+        ],
+    );
+    let (out, err, code) = pun(&d, &["migrate", "--yes"]);
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
+    assert!(
+        out.contains("phpstan-baseline.php was not copied") && !out.contains("can't read"),
+        "{out}"
+    );
+}
+
+#[test]
+fn phpstan_parameter_in_an_unreadable_php_include_path_is_named_once() {
+    let d = project(
+        "unreadable-php-include-parameter-path",
+        &[
+            (
+                "phpstan.neon",
+                "includes:\n    - %currentWorkingDirectory%/dirs.php\nparameters:\n    level: 5\n",
+            ),
+            (
+                "dirs.php",
+                "<?php\n\nreturn ['parameters' => ['laravel' => ['migrationDirectories' => [dirname(__DIR__).'/m']]]];\n",
+            ),
+        ],
+    );
+    let (out, err, code) = pun(&d, &["migrate", "--yes"]);
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
+    assert!(
+        out.contains("\n   a PHP config Pun can't read (unexpected \"dirname(__DIR__).'/m\" on line 3); its parameters are not migrated\n     dirs.php\n")
+            && !out.contains("%currentWorkingDirectory%"),
+        "{out}"
+    );
+}
+
+#[test]
 fn agent_mode() {
     let unknown = (
         "app/Unknown.php",
@@ -920,6 +1044,57 @@ fn phpstan_baseline_extensions_options_and_ignores() {
     assert!(
         toml.contains("[[analyse.ignore]]\nmessage = \"#Call to an undefined method#\"\n"),
         "{toml}"
+    );
+}
+
+/// Larastan included through a package's shared config (only `includes` and `parameters`, its include relative to
+/// it, as PHPStan resolves it) migrates as the direct include does; a package config with services is still an
+/// extension Pun doesn't have built in.
+#[test]
+fn phpstan_shared_config_in_a_package_is_followed() {
+    let Some(larastan) = oracle("phpstan/vendor/larastan/larastan") else {
+        return;
+    };
+    let lock = r#"{"packages":[{"name":"laravel/framework","version":"v13.0.0"}],"packages-dev":[{"name":"larastan/larastan","version":"v3.16.0"}]}"#;
+    let shared = "vendor/acme/standards/resources/phpstan-package.neon";
+    let run = |name: &str, neon: &str, package: &str| {
+        let d = project(
+            name,
+            &[
+                ("phpstan.neon", neon),
+                (shared, package),
+                ("composer.lock", lock),
+                ("src/a.php", "<?php\n"),
+            ],
+        );
+        std::fs::create_dir_all(d.join("vendor/larastan")).unwrap();
+        std::os::unix::fs::symlink(&larastan, d.join("vendor/larastan/larastan")).unwrap();
+        let (out, _, code) = pun(&d, &["migrate", "--yes", "--from", "phpstan"]);
+        assert_eq!(code, Some(0), "{out}");
+        (out, read(&d, "pun.toml"))
+    };
+    let (out, toml) = run(
+        "phpstan-larastan-direct",
+        "includes:\n    - vendor/larastan/larastan/extension.neon\nparameters:\n    level: 6\n    paths:\n        - src\n",
+        "",
+    );
+    assert!(!toml.contains("\"laravel\" = \"off\""), "{toml}");
+    let via_package = run(
+        "phpstan-larastan-shared",
+        &format!("includes:\n    - {shared}\nparameters:\n    paths:\n        - src\n"),
+        "includes:\n    - ../../../larastan/larastan/extension.neon\n\nparameters:\n    level: 6\n",
+    );
+    assert_eq!(via_package, (out, toml));
+    let (out, _) = run(
+        "phpstan-larastan-extension",
+        &format!(
+            "includes:\n    - {shared}\nparameters:\n    level: 6\n    paths:\n        - src\n"
+        ),
+        "includes:\n    - ../../../larastan/larastan/extension.neon\n\nservices:\n    -\n        class: Acme\\Standards\\Rule\n        tags:\n            - phpstan.rules.rule\n",
+    );
+    assert!(
+        out.contains("   a PHPStan extension Pun doesn't have built in\n     acme/standards\n"),
+        "{out}"
     );
 }
 

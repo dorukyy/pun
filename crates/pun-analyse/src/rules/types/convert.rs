@@ -14,6 +14,7 @@ use mago_codex::ttype::atomic::scalar::class_like_string::TClassLikeString;
 use mago_codex::ttype::atomic::scalar::float::TFloat;
 use mago_codex::ttype::atomic::scalar::int::TInteger;
 use mago_codex::ttype::atomic::scalar::string::{TStringCasing, TStringLiteral};
+use mago_codex::ttype::template::variance::Variance;
 use mago_codex::ttype::union::TUnion;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{Access, ArrayElement, Expression, TokenSeparatedSequence};
@@ -583,6 +584,36 @@ impl Checker<'_, '_> {
                     }
                     return Some(builder.get());
                 }
+                // Larastan's CollectExtension types `collect()` itself when it returns its empty collection
+                // (`Collection<(int|string), mixed>`), so the helper's declared `Collection<TKey, TValue>` is no
+                // source there; for any other argument the declared templates stand, as in PHPStan
+                if let Some(larastan) = self.larastan
+                    && call.receiver.is_none()
+                    && call.class.is_none()
+                    && matches!(origin, infer::Origin::Call(_))
+                    && name.eq_ignore_ascii_case("collect")
+                {
+                    let infer_from_usage = larastan
+                        .switches
+                        .contains(super::super::larastan::LarastanSwitches::INFER_FROM_USAGE);
+                    let default = match args.iter().enumerate().find(|(i, (n, _))| {
+                        n.as_deref() == Some("value") || (*i == 0 && n.is_none())
+                    }) {
+                        None => super::super::larastan::extensions::collect_is_default(
+                            None,
+                            infer_from_usage,
+                        ),
+                        Some((_, (_, span))) => types.get(span).is_some_and(|t| {
+                            super::super::larastan::extensions::collect_is_default(
+                                Some(t),
+                                infer_from_usage,
+                            )
+                        }),
+                    };
+                    if default {
+                        return None;
+                    }
+                }
                 if call.receiver.is_none()
                     && call.class.is_none()
                     && matches!(origin, infer::Origin::Call(_))
@@ -747,8 +778,28 @@ impl Checker<'_, '_> {
                             .collect(),
                         false,
                     );
-                    let mut map = pun_phpstan::types::infer_template_types(&pattern, &receiver);
-                    if let Type::Object(receiver_name, actual, _) = &receiver
+                    // ClassReflection::getActiveTemplateTypeMap(): a generic class written without its
+                    // arguments resolves each template to its default or bound (an explicit `mixed` when it
+                    // has none), so `Collection::all()` on a raw `Collection` is `array<mixed>`
+                    let bounded = match &receiver {
+                        Type::Object(name, actual, exact) if actual.is_empty() => {
+                            let templates = declared::class_templates(self, class);
+                            (!templates.is_empty()).then(|| {
+                                Type::Object(
+                                    name.clone(),
+                                    templates
+                                        .into_iter()
+                                        .map(|t| t.default.unwrap_or(t.bound))
+                                        .collect(),
+                                    *exact,
+                                )
+                            })
+                        }
+                        _ => None,
+                    };
+                    let inferred = bounded.as_ref().unwrap_or(&receiver);
+                    let mut map = pun_phpstan::types::infer_template_types(&pattern, inferred);
+                    if let Type::Object(receiver_name, actual, _) = inferred
                         && !receiver_name.eq_ignore_ascii_case(&declared::original_name(declaring))
                     {
                         let ancestor = declared::with_classes(self, || {
@@ -780,6 +831,7 @@ impl Checker<'_, '_> {
                 let infer::Origin::Callback(_, argument, parameter) = origin else {
                     return declared::codex_return(self, f, declaring).map(|t| {
                         let t = pun_phpstan::types::resolve_template_types(&t, &receiver_map);
+
                         let t = match &called {
                             Some(receiver) => {
                                 super::super::method_reflection::called_on(&t, receiver)
@@ -1355,12 +1407,23 @@ impl Checker<'_, '_> {
                     .type_parameters
                     .iter()
                     .flat_map(|p| p.iter())
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(i, p)| {
                         let argument = self.to_phpstan(p);
-                        if n.is_exact {
+                        let argument = if n.is_exact {
                             pun_phpstan::types::remove_final_by_keyword_overrides(&argument)
                         } else {
                             argument
+                        };
+                        // a call-site variance (`Items<covariant Animal>`) stays on the argument, as in PHPStan's
+                        // GenericObjectType
+                        match n.get_variance(i) {
+                            Some(Variance::Covariant) => Type::Projection(true, Box::new(argument)),
+                            Some(Variance::Contravariant) => {
+                                Type::Projection(false, Box::new(argument))
+                            }
+                            Some(Variance::Bivariant) => Type::Wildcard,
+                            _ => argument,
                         }
                     })
                     .collect();
@@ -1380,9 +1443,28 @@ impl Checker<'_, '_> {
                         .map_or(0, |i| i + 1);
                     args.truncate(written);
                 }
-                let t = if n.is_this {
+                // TypeNodeResolver: `Foo<Item>` on an iterable class with more templates is `Foo&iterable<Item>`
+                let value_only = !n.is_this
+                    && !n.is_static
+                    && args.len() == 1
+                    && self
+                        .codebase
+                        .get_class_like(n.name.as_bytes())
+                        .is_some_and(|k| k.template_types.len() > 1)
+                    && self
+                        .codebase
+                        .is_instance_of(n.name.as_bytes(), b"Traversable");
+                let t = if value_only {
+                    intersect(vec![
+                        Type::Object(name, vec![], false),
+                        Type::Iterable(
+                            Box::new(Type::Mixed { explicit: true }),
+                            Box::new(args.pop().expect("one argument")),
+                        ),
+                    ])
+                } else if n.is_this {
                     Type::This(name)
-                } else if n.is_static {
+                } else if n.is_static && !n.name.as_bytes().eq_ignore_ascii_case(b"static") {
                     Type::Static(name, args)
                 } else {
                     let exact = n.is_exact

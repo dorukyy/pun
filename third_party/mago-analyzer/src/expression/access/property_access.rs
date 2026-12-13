@@ -36,6 +36,7 @@ use crate::error::AnalysisError;
 use crate::resolver::property::report_deprecated_property;
 use crate::resolver::property::resolve_declared_property;
 use crate::resolver::property::resolve_instance_properties;
+use crate::utils::expression::expression_has_observable_side_effect;
 use crate::utils::expression::get_block_expression_id;
 use crate::utils::expression::get_property_access_expression_id;
 use crate::utils::expression::get_variable_id;
@@ -115,6 +116,13 @@ where
     if context.settings.memoize_properties
         && let Some(property_access_id) = &property_access_id
         && let Some(existing_type) = block_context.locals.get(property_access_id).cloned()
+        && !expression_has_observable_side_effect(object)
+        && (is_null_safe
+            || block_context.flags.inside_isset()
+            || !block_context.unchecked_property_ids.contains(property_access_id)
+            || !get_block_expression_id(object, context, block_context)
+                .and_then(|object_id| block_context.locals.get(&object_id))
+                .is_some_and(|object_type| object_type.has_null()))
     {
         // A holder replaces the fetch's value, not the evaluation of its operands.
         let was_inside_general_use = block_context.flags.inside_general_use();
@@ -190,7 +198,14 @@ where
                 Some(add_optional_union_type(get_mixed(), resulting_expression_type.as_ref(), context.codebase));
         }
 
-        if resolution_result.has_invalid_path || resolution_result.encountered_null {
+        // PropertyFetchHandler: a fetch on a null receiver reads the property type; null comes from a `?->` link,
+        // when the chain holds one and the receiver can be null.
+        let short_circuits =
+            !is_null_safe && crate::context::non_nullability::may_short_circuit(object, artifacts);
+        if resolution_result.has_invalid_path
+            || short_circuits
+            || (resolution_result.encountered_null && (is_null_safe || resulting_expression_type.is_none()))
+        {
             resulting_expression_type =
                 Some(add_optional_union_type(get_null(), resulting_expression_type.as_ref(), context.codebase));
         }
@@ -246,7 +261,8 @@ where
         }
     }
 
-    let object_has_nullsafe_null = artifacts.get_expression_type(object).is_some_and(|t| t.has_nullsafe_null());
+    let object_has_nullsafe_null = artifacts.get_expression_type(object).is_some_and(|t| t.has_nullsafe_null())
+        || (!is_null_safe && crate::context::non_nullability::may_short_circuit(object, artifacts));
     if resolution_result.all_properties_non_nullable
         && ((is_null_safe && resolution_result.encountered_null) || object_has_nullsafe_null)
     {
@@ -269,6 +285,12 @@ where
 
     let resulting_type = Rc::new(resulting_type);
     if remember && let Some(property_access_id) = property_access_id {
+        if !is_null_safe && resolution_result.encountered_null && block_context.flags.inside_isset() {
+            block_context.unchecked_property_ids.insert(property_access_id);
+        } else {
+            block_context.unchecked_property_ids.remove(&property_access_id);
+        }
+
         block_context.locals.insert(property_access_id, Rc::clone(&resulting_type));
     }
 
@@ -393,6 +415,7 @@ where
             if !block_context.is_enclosing_scope_deprecated() {
                 report_deprecated_property(
                     context,
+                    &block_context.scope,
                     resolution.declaring_class,
                     resolution.property,
                     property_selector.span(),

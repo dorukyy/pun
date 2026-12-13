@@ -102,6 +102,7 @@ use crate::reconciler::reconcile_keyed_types;
 use crate::statement::r#loop::assignment_map_visitor::get_assignment_map;
 use crate::statement::r#loop::assignment_map_visitor::get_repeated_variables;
 use crate::statement::r#loop::cleaner::clean_nodes;
+use crate::utils::docblock::docblock_variant;
 use crate::utils::exception::get_throw_type_atomics;
 use crate::utils::exception::get_throw_type_object_names;
 use crate::utils::exception::is_structural_throw_type;
@@ -247,12 +248,10 @@ where
 
     if loop_scope.condition_always_false {
         if let Some(condition) = conditions.last() {
-            let type_id = artifacts
-                .get_expression_type(*condition)
-                .map(|t| t.get_id())
-                .unwrap_or_else(|| mago_word::word("false"));
+            let condition_type = artifacts.get_expression_type(*condition);
+            let type_id = condition_type.map(|t| t.get_id()).unwrap_or_else(|| mago_word::word("false"));
 
-            context.collector.report_with_code(
+            let (code, issue) = docblock_variant(
                 IssueCode::ImpossibleCondition,
                 Issue::warning(format!("This loop condition (type `{type_id}`) will always evaluate to false."))
                     .with_annotation(
@@ -260,7 +259,9 @@ where
                             .with_message("This condition is always false, the loop body will never execute"),
                     )
                     .with_help("Check the logic of this loop condition. The loop body is unreachable."),
+                condition_type.is_some_and(|condition_type| condition_type.from_docblock()),
             );
+            context.collector.report_with_code(code, issue);
         }
     }
 
@@ -402,7 +403,17 @@ fn inherit_loop_block_context<'ctx, A>(
                 if !block_context.locals.contains_key(variable)
                     || block_context.variable_certainty(*variable).is_absent()
                 {
-                    let mut possible_type = (**variable_type).clone();
+                    let mut possible_type = match loop_scope.possibly_defined_loop_variables.get(variable) {
+                        Some(continue_type) if !loop_scope.parent_context_variables.contains_key(variable) => {
+                            ttype::combine_union_types(
+                                variable_type,
+                                continue_type,
+                                context.codebase,
+                                CombinerOptions::default(),
+                            )
+                        }
+                        _ => (**variable_type).clone(),
+                    };
                     possible_type.set_possibly_undefined(true, None);
                     block_context.locals.insert(*variable, Rc::new(possible_type));
                 }
@@ -515,9 +526,38 @@ fn inherit_loop_block_context<'ctx, A>(
                 block_context.variables_possibly_in_scope.insert(*variable);
             }
         }
+
+        // Upstream 1.62 (e2518b6): a variable assigned only before a `continue` reaches the end of a loop that may not
+        // run, possibly undefined. Pun's scope merge above covers the body's own exit.
+        if !always_enters_loop {
+            for (variable, continue_type) in &loop_scope.possibly_defined_loop_variables {
+                if block_context.locals.contains_key(variable)
+                    || variable.as_bytes().iter().any(|byte| matches!(byte, b'[' | b'-' | b':'))
+                {
+                    continue;
+                }
+
+                let mut variable_type = (**continue_type).clone();
+                variable_type.set_possibly_undefined(true, None);
+                block_context.locals.insert(*variable, Rc::new(variable_type));
+                block_context.possibly_undefined_variable_ids.insert(*variable);
+                block_context.variables_possibly_in_scope.insert(*variable);
+            }
+        }
     } else {
         block_context.control_actions.insert(ControlAction::End);
         block_context.flags.set_has_returned(true);
+    }
+
+    if always_enters_loop {
+        for (variable, variable_type) in &block_context.locals {
+            if !variable_type.possibly_undefined()
+                && !loop_scope.parent_context_variables.contains_key(variable)
+                && !variable.as_bytes().iter().any(|byte| matches!(byte, b'[' | b'-' | b':'))
+            {
+                block_context.assigned_variable_ids.entry(*variable).or_insert(loop_scope.span.start.offset);
+            }
+        }
     }
 
     if can_leave_loop {
@@ -574,6 +614,7 @@ where
     if pre_conditions.is_empty() {
         always_assigned_before_loop_body_variables =
             BlockContext::get_new_or_updated_locals(loop_parent_context, loop_context);
+        always_assigned_before_loop_body_variables.extend(loop_scope.header_assigned_variables.iter().copied());
     } else {
         let assertion_context = context.get_assertion_context_from_block(loop_context);
 
@@ -863,7 +904,8 @@ where
             .first()
             .zip(statements.last())
             .map(|(first, last)| (first.span().start.offset, last.span().end.offset));
-        let unseeded_variables = get_unseeded_variables(statements, pre_conditions, &post_expressions);
+        let (unseeded_variables, nested_loop_variables) =
+            get_unseeded_variables(statements, pre_conditions, &post_expressions);
         let mut previous_pass_types: WordMap<Rc<TUnion>> = WordMap::default();
         while i <= assignment_depth && !(loop_scope.entry_scope.is_some() && loop_scope.back_edge_dead) {
             let previous_output = previous_input
@@ -873,6 +915,8 @@ where
             let mut variables_to_remove = Vec::new();
 
             loop_scope.iteration_count += 1;
+            #[cfg(test)]
+            convergence::record_body_pass();
 
             let mut has_changes = pre_loop_context
                 .locals
@@ -993,7 +1037,9 @@ where
                 } else {
                     // A variable the body defines changes its certainty at the loop start, which PHPStan's
                     // next pass sees even where no issue was recorded (an `isset()` of it).
-                    if !recorded_issues.is_empty() || repeated_variables.contains(&variable_id) && i == 0 {
+                    if !recorded_issues.is_empty() && (is_do || !nested_loop_variables.contains(&variable_id))
+                        || repeated_variables.contains(&variable_id) && i == 0
+                    {
                         has_changes = true;
                     }
 
@@ -1026,9 +1072,6 @@ where
                 if previous_input.take().is_some() {
                     artifacts.finish_expression_type_checkpoint(CheckpointAction::Keep);
                 }
-                continue_context.flags.set_inside_loop_expressions(true);
-                analyze_post_expressions(context, &mut continue_context, artifacts, &post_expressions, loop_scope.back_edge_dead)?;
-                continue_context.flags.set_inside_loop_expressions(false);
 
                 break;
             }
@@ -1071,6 +1114,7 @@ where
             }
 
             continue_context.clauses.clone_from(&pre_loop_context.clauses);
+            continue_context.forget_iteration_conditions(&pre_loop_context);
             continue_context
                 .parent_conflicting_clause_variables
                 .clone_from(&pre_loop_context.parent_conflicting_clause_variables);
@@ -1199,6 +1243,7 @@ where
                 }
 
                 continue_context.clauses.clone_from(&pre_loop_context.clauses);
+                continue_context.forget_iteration_conditions(&pre_loop_context);
 
                 clean_nodes(statements, artifacts);
 
@@ -1451,6 +1496,19 @@ where
         if !negated_pre_condition_types.is_empty() {
             let mut changed_variable_ids = WordSet::default();
 
+            if is_do {
+                for variable_id in negated_pre_condition_types.keys() {
+                    if let Some(pre_loop_type) = loop_parent_context.locals.get(variable_id)
+                        && let Some(end_type) = continue_context.locals.get(variable_id)
+                        && end_type != pre_loop_type
+                    {
+                        let combined =
+                            combine_union_types(pre_loop_type, end_type, codebase, CombinerOptions::default());
+                        continue_context.locals.insert(*variable_id, Rc::new(combined));
+                    }
+                }
+            }
+
             reconcile_keyed_types(
                 context,
                 &negated_pre_condition_types,
@@ -1563,6 +1621,21 @@ where
                         .as_ref()
                         .is_some_and(|defined_at_every_break| defined_at_every_break.contains(variable_id))
                 {
+                    let mut variable_type = match loop_scope.possibly_defined_loop_parent_variables.get(variable_id) {
+                        Some(possibly_defined_type) => combine_loop_types(
+                            variable_type,
+                            possibly_defined_type,
+                            codebase,
+                            CombinerOptions::default(),
+                            preserve_array_shapes_for.contains(variable_id),
+                        ),
+                        None => (**variable_type).clone(),
+                    };
+
+                    variable_type.set_possibly_undefined(true, None);
+                    loop_parent_context.locals.insert(*variable_id, Rc::new(variable_type));
+                    loop_parent_context.possibly_undefined_variable_ids.insert(*variable_id);
+                    loop_parent_context.variables_possibly_in_scope.insert(*variable_id);
                     continue;
                 }
 
@@ -1742,6 +1815,8 @@ fn is_iteration_dependent_truthiness_issue(code: Option<&str>) -> bool {
             | IssueCode::UnreachableSwitchCase
             | IssueCode::UnreachableSwitchDefault
             | IssueCode::ImpossibleAssignment
+            | IssueCode::DocblockTypeContradiction
+            | IssueCode::RedundantConditionGivenDocblockType
             | IssueCode::NoValue)
     )
 }
@@ -1933,14 +2008,14 @@ fn get_unseeded_variables(
     statements: &[Statement<'_>],
     pre_conditions: &[&Expression<'_>],
     post_expressions: &[&Expression<'_>],
-) -> WordSet {
+) -> (WordSet, WordSet) {
     let mut owners = NestedLoopOwners::default();
     for statement in statements {
         owners.walk_statement(statement, &mut ());
     }
 
     if owners.breaks_loop {
-        return WordSet::default();
+        return (WordSet::default(), WordSet::default());
     }
 
     for expression in pre_conditions.iter().chain(post_expressions) {
@@ -1972,8 +2047,9 @@ fn get_unseeded_variables(
         }
     }
 
-    unseeded.extend(owners.owners.into_iter().filter_map(|(variable, owner)| owner.map(|_| variable)));
-    unseeded
+    let nested: WordSet = owners.owners.into_iter().filter_map(|(variable, owner)| owner.map(|_| variable)).collect();
+    unseeded.extend(nested.iter().copied());
+    (unseeded, nested)
 }
 
 fn collect_variables(node: Node<'_, '_>, variables: &mut WordSet) {
@@ -2130,10 +2206,33 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for ShortCircuitedVariables {
     }
 }
 
-pub(super) fn is_always_true_literal(expression: &Expression<'_>) -> bool {
+pub(super) fn is_always_true_condition<A>(context: &Context<'_, '_, A>, expression: &Expression<'_>) -> bool
+where
+    A: Arena,
+{
     match expression {
+        Expression::Parenthesized(parenthesized) => is_always_true_condition(context, parenthesized.expression),
+        Expression::UnaryPrefix(UnaryPrefix {
+            operator: UnaryPrefixOperator::Negation(_) | UnaryPrefixOperator::Plus(_),
+            operand,
+        }) => {
+            matches!(operand, Expression::Literal(Literal::Integer(_) | Literal::Float(_)))
+                && is_always_true_condition(context, operand)
+        }
         Expression::Literal(Literal::True(_)) => true,
-        Expression::Literal(Literal::Integer(integer)) => integer.value.is_none_or(|value| value > 0),
+        Expression::Literal(Literal::Integer(integer)) => integer.value != Some(0),
+        Expression::Literal(Literal::Float(float)) => *float.value != 0.0,
+        Expression::Literal(Literal::String(string)) => string.value.is_some_and(|value| !matches!(value, b"" | b"0")),
+        Expression::ConstantAccess(constant) => context
+            .codebase
+            .get_constant(context.resolved_names.get(constant))
+            .or_else(|| {
+                (constant.name.is_local() && !context.resolved_names.is_imported(&constant.name))
+                    .then(|| context.codebase.get_constant(constant.name.value()))
+                    .flatten()
+            })
+            .and_then(|metadata| metadata.inferred_type.as_ref())
+            .is_some_and(TUnion::is_always_truthy),
         _ => false,
     }
 }
@@ -2273,8 +2372,7 @@ where
                 .filter(|variable_id| {
                     !loop_parent_context.locals.contains_key(*variable_id)
                         && !variable_id.as_bytes().iter().any(|byte| matches!(byte, b'[' | b'-' | b':'))
-                        && (!short_circuited.sometimes.contains(*variable_id)
-                            || short_circuited.always.contains(*variable_id))
+                        && short_circuited.always.contains(*variable_id)
                 })
                 .copied(),
         );
@@ -2513,7 +2611,14 @@ where
                     always_enters_loop = false;
                 }
 
-                let (k, v) = get_array_parameters(array, context.codebase);
+                let (mut k, v) = get_array_parameters(array, context.codebase);
+                // PHPStan's ArrayType::getIterableKeyType(): an array's key is always an array key, so a mixed
+                // key parameter iterates as the benevolent `(int|string)`.
+                if k.is_mixed() {
+                    k = TUnion::from_vec(vec![TAtomic::Scalar(TScalar::int()), TAtomic::Scalar(TScalar::string())]);
+                    k.set_ignore_nullable_issues(true);
+                    k.set_ignore_falsable_issues(true);
+                }
 
                 key_type = Some(add_optional_union_type(k, key_type.as_ref(), context.codebase));
                 value_type = Some(add_optional_union_type(v, value_type.as_ref(), context.codebase));

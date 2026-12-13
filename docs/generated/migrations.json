@@ -6624,9 +6624,11 @@
         "name": "AttributeKeyToClassConstFetch",
         "tool": "rector",
         "url": "https://getrector.com/find-rule",
-        "rules": [],
-        "note": "deprecated upstream (2.9.2, main)",
-        "unsupported": true
+        "rules": [
+          "lint/refactor/replace-attribute-value-with-constant"
+        ],
+        "note": "Same. Options: configurable: options carry 1:1 (same keys, kebab-cased).",
+        "unsupported": false
       },
       {
         "name": "BinaryOpBetweenNumberAndString",
@@ -7546,9 +7548,11 @@
         "name": "FuncCallToConstFetch",
         "tool": "rector",
         "url": "https://getrector.com/find-rule",
-        "rules": [],
-        "note": "deprecated upstream (2.9.2, main)",
-        "unsupported": true
+        "rules": [
+          "lint/refactor/replace-function-with-constant"
+        ],
+        "note": "Same. Options: configurable: options carry 1:1 (same keys, kebab-cased).",
+        "unsupported": false
       },
       {
         "name": "FuncCallToMethodCall",
@@ -8178,9 +8182,11 @@
         "name": "NewlineAfterStatement",
         "tool": "rector",
         "url": "https://getrector.com/find-rule",
-        "rules": [],
-        "note": "deprecated upstream (2.9.2, main)",
-        "unsupported": true
+        "rules": [
+          "lint/style/require-statement-padding"
+        ],
+        "note": "Same.",
+        "unsupported": false
       },
       {
         "name": "NewlineBeforeNewAssignSet",
@@ -9518,9 +9524,11 @@
         "name": "RenameString",
         "tool": "rector",
         "url": "https://getrector.com/find-rule",
-        "rules": [],
-        "note": "deprecated upstream (2.9.2, main)",
-        "unsupported": true
+        "rules": [
+          "lint/refactor/rename-string"
+        ],
+        "note": "Same. Options: configurable: options carry 1:1 (same keys, kebab-cased).",
+        "unsupported": false
       },
       {
         "name": "RenameVariableToMatchMethodCallReturnType",
@@ -10298,9 +10306,11 @@
         "name": "StaticCallToNew",
         "tool": "rector",
         "url": "https://getrector.com/find-rule",
-        "rules": [],
-        "note": "deprecated upstream (2.9.2, main)",
-        "unsupported": true
+        "rules": [
+          "lint/refactor/replace-static-with-new"
+        ],
+        "note": "Same. Options: configurable: options carry 1:1 (same keys, kebab-cased).",
+        "unsupported": false
       },
       {
         "name": "StaticClosure",
@@ -10886,9 +10896,11 @@
         "name": "WrapReturn",
         "tool": "rector",
         "url": "https://getrector.com/find-rule",
-        "rules": [],
-        "note": "deprecated upstream (2.9.2, main)",
-        "unsupported": true
+        "rules": [
+          "lint/refactor/wrap-return"
+        ],
+        "note": "Same. Options: configurable: options carry 1:1 (same keys, kebab-cased).",
+        "unsupported": false
       },
       {
         "name": "WrapVariableVariableNameInCurlyBraces",
@@ -12469,7 +12481,7 @@
         "rules": [
           "lint/pest/prefer-specific-expectations"
         ],
-        "note": "Merged with Pun/use_specific_expectations, use-specific-expectations.",
+        "note": "Merged with use-specific-expectations.",
         "unsupported": false
       },
       {
@@ -26915,16 +26927,6 @@
         "unsupported": false
       },
       {
-        "name": "Pun/use_specific_expectations",
-        "tool": "pun",
-        "url": "https://mago.carthage.software/1.61.0/en/tools/linter/rules/",
-        "rules": [
-          "lint/pest/prefer-specific-expectations"
-        ],
-        "note": "Merged with SimplifyToLiteralBoolean, use-specific-expectations. Options: same.",
-        "unsupported": false
-      },
-      {
         "name": "ambiguous-constant-access",
         "tool": "mago-linter",
         "url": "https://mago.carthage.software/1.61.0/en/tools/linter/rules/#ambiguous-constant-access",
@@ -28773,7 +28775,7 @@
         "rules": [
           "lint/pest/prefer-specific-expectations"
         ],
-        "note": "Merged with Pun/use_specific_expectations, SimplifyToLiteralBoolean. Options: same.",
+        "note": "Merged with SimplifyToLiteralBoolean. Options: same.",
         "unsupported": false
       },
       {

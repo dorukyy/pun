@@ -119,6 +119,7 @@ pub struct BlockContext<'ctx> {
     pub known_constants: WordSet,
     pub break_types: Vec<BreakContext>,
     pub finally_scope: Option<Rc<RefCell<FinallyScope>>>,
+    pub catch_scope: Option<Rc<RefCell<FinallyScope>>>,
     pub parent_conflicting_clause_variables: WordSet,
     pub loop_bounds: (u32, u32),
     pub if_body_context: Option<Rc<RefCell<Self>>>,
@@ -144,6 +145,9 @@ pub struct BlockContext<'ctx> {
     /// initialization checks. The declared property type is still consulted so that
     /// nullable properties are not treated as definitely uninitialized.
     pub definitely_uninitialized_property_ids: WordSet,
+
+    /// Property expression IDs stored by a read inside `isset()` or `empty()` whose object could be `null`.
+    pub unchecked_property_ids: WordSet,
 
     /// Methods called on $this that are DEFINITELY called in ALL code paths.
     /// Uses intersection semantics for tracking transitive initialization.
@@ -253,6 +257,7 @@ impl<'ctx> BlockContext<'ctx> {
             known_constants: self.known_constants,
             break_types: self.break_types,
             finally_scope: self.finally_scope,
+            catch_scope: self.catch_scope,
             parent_conflicting_clause_variables: self.parent_conflicting_clause_variables,
             loop_bounds: self.loop_bounds,
             if_body_context: None,
@@ -266,6 +271,7 @@ impl<'ctx> BlockContext<'ctx> {
             definitely_initialized_properties: self.definitely_initialized_properties,
             possibly_initialized_properties: self.possibly_initialized_properties,
             definitely_uninitialized_property_ids: self.definitely_uninitialized_property_ids,
+            unchecked_property_ids: self.unchecked_property_ids,
             definitely_called_methods: self.definitely_called_methods,
             called_methods: self.called_methods,
             calls_parent_initializer: self.calls_parent_initializer,
@@ -318,6 +324,7 @@ impl<'ctx> BlockContext<'ctx> {
             known_constants: WordSet::default(),
             break_types: Vec::new(),
             finally_scope: None,
+            catch_scope: None,
             parent_conflicting_clause_variables: WordSet::default(),
             loop_bounds: (0, 0),
             if_body_context: None,
@@ -331,6 +338,7 @@ impl<'ctx> BlockContext<'ctx> {
             definitely_initialized_properties: WordSet::default(),
             possibly_initialized_properties: WordSet::default(),
             definitely_uninitialized_property_ids: WordSet::default(),
+            unchecked_property_ids: WordSet::default(),
             definitely_called_methods: HashSet::default(),
             called_methods: HashSet::default(),
             calls_parent_initializer: None,
@@ -486,13 +494,7 @@ impl<'ctx> BlockContext<'ctx> {
     }
 
     fn is_reconciled_clause(clause: &Clause, changed_var_ids: &WordSet) -> bool {
-        !clause.wedge
-            && clause.possibilities.iter().any(|(key, assertions)| {
-                changed_var_ids.contains(key)
-                    || assertions.values().any(|assertion| {
-                        assertion.referenced_variable().is_some_and(|variable| changed_var_ids.contains(&variable))
-                    })
-            })
+        clause.mentions_any(changed_var_ids)
     }
 
     pub(crate) fn filter_clauses<'arena, A>(
@@ -640,6 +642,20 @@ impl<'ctx> BlockContext<'ctx> {
         });
     }
 
+    /// Forgets what a true `in_array()` proved about an array whose items changed.
+    pub(crate) fn forget_in_array_facts(&mut self, array_id: Word) {
+        let is_fact = |key: &Word| {
+            key.as_bytes().strip_prefix(array_id.as_bytes()).is_some_and(|rest| rest.starts_with(b"::in_array("))
+        };
+
+        if !self.locals.keys().any(is_fact) {
+            return;
+        }
+
+        self.locals.retain(|key, _| !is_fact(key));
+        self.clauses.retain(|clause| !clause.possibilities.keys().any(is_fact));
+    }
+
     /// Registers a variable that is referenced conditionally, like in a property
     /// or array access (`$foo->bar`, `$foo[0]`).
     pub fn add_conditionally_referenced_variable(&mut self, var_name: &[u8]) {
@@ -750,7 +766,10 @@ impl<'ctx> BlockContext<'ctx> {
 
         if self.references_in_scope.contains_key(&remove_var_atom) {
             self.decrement_reference_count(remove_var_id);
+            self.references_in_scope.remove(&remove_var_atom);
         }
+
+        self.references_to_external_scope.remove(&remove_var_atom);
 
         self.locals.remove(&remove_var_atom);
         self.variables_possibly_in_scope.remove(&remove_var_atom);

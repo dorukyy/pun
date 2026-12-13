@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::problem::{Fix, Safety};
 use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
@@ -15,6 +17,7 @@ use pun_phpstan::types::{
     Accessory, NeverKind, StrictMixed, Type, accepts_with, decide_type, intersect, mixed,
 };
 
+use crate::rules::laravel::object_type::mixin_method;
 use crate::rules::phpunit::require_strict_types_in_tests::{
     declare_strict_types, has_strict_types,
 };
@@ -281,7 +284,11 @@ impl At<'_, '_, '_> {
         let declared = declared_type(
             &TypeScope::new(self.ancestors, self.facts.documented()).map_hint(&hint.hint),
         );
-        if matches!(declared, Type::Mixed { .. } | Type::Never(_)) || declared.is_void().yes() {
+        // `self` and `parent` map to a never that accepts nothing (Rector's `SelfStaticType`), not the `never` type.
+        if matches!(declared, Type::Mixed { .. })
+            || matches!(declared, Type::Never(kind) if kind != NeverKind::NonAccepting)
+            || declared.is_void().yes()
+        {
             return true;
         }
         let values: Vec<&Expression<'_>> = match returns {
@@ -337,6 +344,23 @@ impl At<'_, '_, '_> {
     }
 
     fn single_class(&self, expr: &Expression<'_>) -> Option<String> {
+        // Rector's PropertyFetchTypeResolver types a fetch on a known class's property by the property's readable type,
+        // so an `instanceof` that narrowed `$event->account` does not reach the call made on it.
+        if let Expression::Access(Access::Property(p)) = crate::syntax::unparenthesize(expr)
+            && let ClassLikeMemberSelector::Identifier(id) = &p.property
+            && let Some(class) = self.single_class(p.object)
+            && let Some(t) = (self.facts.documented())
+                .get_declaring_property(class.as_bytes(), &[b"$", id.value].concat())
+                .and_then(|property| property.type_metadata.as_ref())
+        {
+            return match t.type_union.types.as_ref() {
+                [TAtomic::Object(TObject::Named(n))] if n.intersection_types.is_none() => {
+                    Some(n.name.to_string())
+                }
+                [TAtomic::Object(TObject::Enum(e))] => Some(e.name.to_string()),
+                _ => None,
+            };
+        }
         let span = mago_span::HasSpan::span(expr);
         let span = crate::problem::Span::new(span.start.offset as usize, span.end.offset as usize);
         self.facts.native_type(span)?;
@@ -385,7 +409,12 @@ impl At<'_, '_, '_> {
     fn method_parameters(&self, class: &str, method: &[u8]) -> Option<Vec<Param>> {
         let documented = self.facts.documented();
         documented.get_class_like(class.as_bytes())?;
-        let declaring = documented.get_declaring_method_class(class.as_bytes(), method)?;
+        let Some(declaring) = documented.get_declaring_method_class(class.as_bytes(), method)
+        else {
+            // PHPStan's MixinMethodsClassReflectionExtension gives the class a method of its `@mixin`.
+            let (mixin, _) = mixin_method(documented, class, method, &mut HashSet::new())??;
+            return self.method_parameters(&mixin, method);
+        };
         if is_builtin_class(declaring.as_bytes()) {
             let builtin = pun_phpstan::symbols::class(&declaring.to_string())?;
             return builtin_parameters(

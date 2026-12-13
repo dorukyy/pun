@@ -137,7 +137,7 @@ fn set_of(path: &str) -> Option<String> {
 
 /// The Pun options that keep a rule merged with a PHP-CS-Fixer fixer to what its Rector rules check, so a project
 /// clean under Rector is clean under Pun. The fixer's own checks run only when it is named in pint.json.
-const AS_RECTOR: [(&str, &str); 4] = [
+const AS_RECTOR: [(&str, &str); 5] = [
     ("lint/control-flow/no-return-assignment", "skip-commented"),
     ("lint/operators/prefer-coalesce", "null-checks"),
     ("lint/style/prefer-class-constant", "namespaced-only"),
@@ -145,6 +145,7 @@ const AS_RECTOR: [(&str, &str); 4] = [
         "lint/style/prefer-empty-string-compare",
         "identical-or-greater-only",
     ),
+    ("lint/style/prefer-short-ternary", "all-contexts"),
 ];
 
 /// A rule merged from several Rector rules runs only the rewrites of the ones rector.php runs (`classes`, short names):
@@ -237,12 +238,23 @@ fn short(class: &str) -> String {
     class.rsplit('\\').next().unwrap().to_string()
 }
 
-fn relative(root: &Path, path: &str) -> String {
+pub(super) fn relative(root: &Path, path: &str) -> String {
     let p = Path::new(path);
     match p.strip_prefix(root) {
         Ok(r) if r.as_os_str().is_empty() => ".".into(),
         Ok(r) => r.display().to_string(),
         Err(_) => path.trim_end_matches('/').to_string(),
+    }
+}
+
+/// A skip path as pun.toml globs. Rector's `FileInfoMatcher` runs `fnmatch()` on the absolute path, where the `*` of a
+/// leading `*/` also covers the project root, so `*/tests/*` skips the top-level `tests/` too; Pun matches the path
+/// relative to the root, which needs `tests/*` beside it.
+fn skip_globs(root: &Path, path: &str) -> Vec<String> {
+    let glob = relative(root, path);
+    match glob.strip_prefix("*/") {
+        Some(rest) if !rest.is_empty() => vec![rest.to_string(), glob],
+        _ => vec![glob],
     }
 }
 
@@ -315,7 +327,7 @@ pub fn from_rector(root: &Path, r: &RectorConfig) -> Rector {
             && id.starts_with("lint/")
         {
             let paths = (paths.iter().filter_map(Value::as_str))
-                .map(|p| relative(root, p))
+                .flat_map(|p| skip_globs(root, p))
                 .collect();
             out.overrides.push((paths, id.clone()));
         }
@@ -335,7 +347,9 @@ pub fn from_rector(root: &Path, r: &RectorConfig) -> Rector {
             out.unsupported.push(item);
         }
     }
-    out.exclude = r.skip_paths.iter().map(|p| relative(root, p)).collect();
+    out.exclude = (r.skip_paths.iter())
+        .flat_map(|p| skip_globs(root, p))
+        .collect();
     out.paths = r.paths.iter().map(|p| relative(root, p)).collect();
     out
 }
@@ -372,6 +386,8 @@ pub fn compose(root: &Path, parts: &mut Parts, rector: &Rector) -> Result<Reconc
             continue;
         }
         if given.contains(id) {
+            // Rector runs the rule on the files Pint's finder skips too.
+            parts.lint_skip_rules.retain(|r| *r != id[5..]);
             continue;
         }
         let options = rector.options.get(id);

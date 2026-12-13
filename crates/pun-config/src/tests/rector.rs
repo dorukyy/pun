@@ -119,7 +119,7 @@ fn reads_sets_rules_and_skips() {
             "lint/dead-code/no-and-true".to_string()
         )]
     );
-    assert_eq!(r.exclude, ["legacy", "*/Fixtures/*"]);
+    assert_eq!(r.exclude, ["legacy", "Fixtures/*", "*/Fixtures/*"]);
     assert_eq!(r.paths, ["app", "tests"]);
     let whole = RectorConfig {
         paths: vec![root.display().to_string(), "/elsewhere/src/".into()],
@@ -132,7 +132,8 @@ fn reads_sets_rules_and_skips() {
 /// 2.8.4's `SimplifyUselessVariableRector` skips a commented assignment and `StringClassNameToClassConstantRector` a
 /// global name (`'Throwable'`), and `StrlenZeroToIdenticalEmptyStringRector` changes only `=== 0` and `> 0`, where
 /// `return_assignment`, `class_keyword` and `string_length_to_empty` change all of them. `TernaryToNullCoalescingRector`
-/// rewrites `$a !== null ? $a : $b`, which `ternary_to_null_coalescing` leaves.
+/// rewrites `$a !== null ? $a : $b`, which `ternary_to_null_coalescing` leaves, and `TernaryToElvisRector` rewrites
+/// `return $a ? $a : $b`, which `ternary_to_elvis_operator` leaves.
 #[test]
 fn rector_rules_merged_with_a_fixer_keep_to_rector() {
     let config = RectorConfig {
@@ -141,6 +142,7 @@ fn rector_rules_merged_with_a_fixer_keep_to_rector() {
             "Rector\\Php55\\Rector\\String_\\StringClassNameToClassConstantRector",
             "Rector\\CodeQuality\\Rector\\Identical\\StrlenZeroToIdenticalEmptyStringRector",
             "Rector\\Php70\\Rector\\Ternary\\TernaryToNullCoalescingRector",
+            "Rector\\Php53\\Rector\\Ternary\\TernaryToElvisRector",
             FOREACH,
         ]),
         ..RectorConfig::default()
@@ -167,6 +169,10 @@ fn rector_rules_merged_with_a_fixer_keep_to_rector() {
             (
                 "lint/style/prefer-empty-string-compare",
                 "identical-or-greater-only = true".to_string()
+            ),
+            (
+                "lint/style/prefer-short-ternary",
+                "all-contexts = true".to_string()
             ),
         ]
     );
@@ -658,9 +664,90 @@ fn rules_merged_into_one_are_skipped_once_per_override() {
     assert_eq!(cfg.lint.overrides.len(), 1);
 }
 
+/// Issue #176: Rector fnmatch()es `*/tests/*` against the absolute path, so it skips the top-level `tests/` as well as
+/// `packages/billing/tests/` (Rector 2.9.2 changes neither file); Pun's override matches the root-relative path.
+#[test]
+fn a_leading_star_slash_skip_also_covers_the_top_level_directory() {
+    let root = dir(&[]);
+    let config = RectorConfig {
+        rules: strings(&[
+            "Rector\\TypeDeclaration\\Rector\\ArrowFunction\\AddArrowFunctionReturnTypeRector",
+        ]),
+        skip_rules: serde_json::from_value(json!({
+            "Rector\\TypeDeclaration\\Rector\\ArrowFunction\\AddArrowFunctionReturnTypeRector": ["*/tests/*", "**/stubs/*", "*"],
+        }))
+        .unwrap(),
+        ..RectorConfig::default()
+    };
+    assert_eq!(
+        from_rector(&root, &config).overrides,
+        [(
+            strings(&["tests/*", "*/tests/*", "**/stubs/*", "*"]),
+            "lint/types/add-arrow-function-return-type".to_string()
+        )]
+    );
+}
+
 fn rule_meta_ported(id: &str) -> bool {
     (rules().iter().find(|(r, _)| r == id))
         .and_then(|(_, e)| e.get("ported"))
         .and_then(toml::Value::as_bool)
         == Some(true)
+}
+
+#[test]
+fn a_rector_rule_deprecated_upstream_still_migrates_to_its_pun_rule() {
+    // Rector 2.9.2 deprecates both; a rector.php written for 2.8 still names them (PLAN.md §2, 2026-11-28).
+    let root = dir(&[]);
+    let config = RectorConfig {
+        rules: strings(&[
+            "Rector\\CodingStyle\\Rector\\Stmt\\NewlineAfterStatementRector",
+            "Rector\\Transform\\Rector\\ClassMethod\\WrapReturnRector",
+        ]),
+        ..RectorConfig::default()
+    };
+    let r = from_rector(&root, &config);
+    let want: Vec<&str> = r.want.iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(
+        want,
+        [
+            "lint/style/require-statement-padding",
+            "lint/refactor/wrap-return"
+        ]
+    );
+    assert!(r.unsupported.is_empty(), "{:?}", r.unsupported);
+}
+
+/// Pint skips its `notPath` files for the rules it brings, but Rector runs a rule both ask for on them too (issue #41).
+#[test]
+fn rector_keeps_a_shared_rule_on_where_pint_skips_files() {
+    let root = dir(&[]);
+    let id = |s: &str| s.to_string();
+    let rector = Rector {
+        want: vec![(
+            id("lint/imports/no-unused"),
+            id("RemoveUnusedImportsRector"),
+        )],
+        ..Rector::default()
+    };
+    let mut parts = Parts {
+        format: "preset = \"empty\"\n".into(),
+        lint_rules: vec![
+            (id("imports/no-unused"), id("\"error\"")),
+            (id("style/require-final-class"), id("\"error\"")),
+        ],
+        lint_skip_files: vec![id("*legacy*")],
+        lint_skip_rules: vec![id("imports/no-unused"), id("style/require-final-class")],
+        ..Parts::default()
+    };
+    compose(&root, &mut parts, &rector).unwrap();
+    assert!(
+        parts.render().ends_with(
+            "[[lint.overrides]]\nfiles = [\"*legacy*\"]\n\n[lint.overrides.rules]\n\"style/require-final-class\" = \"off\"\n"
+        ),
+        "{}",
+        parts.render()
+    );
+    parts.lint_skip_rules.clear();
+    assert!(!parts.render().contains("[[lint.overrides]]"));
 }

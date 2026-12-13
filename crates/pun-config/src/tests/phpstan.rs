@@ -58,7 +58,6 @@ parameters:
         - stubs/Foo.stub
     scanFiles:
         - stubs/debugbar.php
-        - vendor/foo/bar/scanned.php
     scanDirectories:
         - app/Legacy
     bootstrapFiles:
@@ -147,6 +146,24 @@ final class GeneratedConfig
 }
 ";
 
+/// Issue #144: PHPStan reads stubFiles and scanFiles under vendor/, such as php-stubs/wordpress-stubs, so they are
+/// migrated; a built-in extension's own (Larastan's) come back with the extension.
+#[test]
+fn migrates_vendor_stubs_but_not_a_built_in_extensions() {
+    let neon = "includes:\n    - vendor/larastan/larastan/extension.neon\nparameters:\n    level: 5\n    stubFiles:\n        - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php\n    scanFiles:\n        - vendor/php-stubs/acf-pro-stubs/acf-pro-stubs.php\n";
+    let larastan = "parameters:\n    stubFiles:\n        - stubs/Model.stub\n    scanFiles:\n        - stubs/Helpers.php\n";
+    let d = project(
+        neon,
+        &[("vendor/larastan/larastan/extension.neon", larastan)],
+    );
+    let p = from_phpstan(&d, &d.join("phpstan.neon")).unwrap();
+    assert_eq!(
+        p.stubs,
+        ["vendor/php-stubs/wordpress-stubs/wordpress-stubs.php"]
+    );
+    assert_eq!(p.scan, ["vendor/php-stubs/acf-pro-stubs/acf-pro-stubs.php"]);
+}
+
 #[test]
 fn reads_level_paths_ignores_and_includes() {
     let d = project(
@@ -177,7 +194,6 @@ fn reads_level_paths_ignores_and_includes() {
     assert_eq!(p.paths, ["app", "tests"]);
     assert_eq!(p.exclude, ["app/Legacy", "/tmp"]);
     assert_eq!(p.stubs, ["stubs/Foo.stub"]);
-    // the scanned and bootstrap files outside vendor (an extension's come with the extension)
     assert_eq!(p.scan, ["stubs/debugbar.php", "app/Legacy"]);
     assert_eq!(p.bootstrap, ["tests/bootstrap.php"]);
     assert_eq!(p.baselines, ["phpstan-baseline.neon"]);
@@ -950,4 +966,65 @@ parameters:
         Some(2)
     );
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// An include Pun's PHP reader can't run is named with the reason and skipped once, not also as the project's own
+/// config; a PHP baseline is emptied on purpose and only gets the baseline note.
+#[test]
+fn names_and_skips_a_php_include_it_cant_read() {
+    let d = project(
+        "includes:\n    - bad.php\n    - phpstan-baseline.php\nparameters:\n    level: 5\n",
+        &[
+            (
+                "bad.php",
+                "<?php\n\nreturn ['parameters' => ['level' => dirname(__DIR__)]];\n",
+            ),
+            (
+                "phpstan-baseline.php",
+                "<?php\n\nreturn ['parameters' => ['ignoreErrors' => []]];\n",
+            ),
+        ],
+    );
+    let p = from_phpstan(&d, &d.join("phpstan.neon")).unwrap();
+    assert_eq!(p.level, 5);
+    assert_eq!(p.baselines, ["phpstan-baseline.php"]);
+    assert_eq!(
+        p.unsupported,
+        [(
+            "bad.php".to_string(),
+            "a PHP config Pun can't read (unexpected \"dirname(__DIR__)]];\\n\" on line 3); its parameters are not migrated".to_string()
+        )]
+    );
+}
+
+/// A parameter only the skipped PHP include defines can't resolve: the error names the skipped file.
+#[test]
+fn a_missing_parameter_names_the_skipped_php_include() {
+    let d = project(
+        "includes:\n    - dirs.php\nparametersSchema:\n    supportDir: string()\nparameters:\n    level: 5\n    scanDirectories:\n        - %supportDir%\n",
+        &[(
+            "dirs.php",
+            "<?php\n\nreturn ['parameters' => ['supportDir' => dirname(__DIR__).'/support']];\n",
+        )],
+    );
+    let e = from_phpstan(&d, &d.join("phpstan.neon"))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        e,
+        "Missing parameter 'supportDir'. Pun skipped dirs.php (unexpected \"dirname(__DIR__).'/s\" on line 3), a PHP config it can't read."
+    );
+}
+
+/// A package include whose path holds a quote is written to the defaults config as NEON, not cut at the quote.
+#[test]
+fn reads_a_package_include_with_a_quote_in_its_path() {
+    let d = project(
+        "includes:\n    - \"vendor/acme/team's/extension.neon\"\nparameters:\n    level: 5\n",
+        &[(
+            "vendor/acme/team's/extension.neon",
+            "parameters:\n    level: 5\n",
+        )],
+    );
+    assert_eq!(from_phpstan(&d, &d.join("phpstan.neon")).unwrap().level, 5);
 }
