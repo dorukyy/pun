@@ -608,6 +608,15 @@ where
 {
     if let Some(target_expression_id) = target_expression_id {
         artifacts.record_loop_assignment_target(target_expression_id);
+    } else if let Some(written_id) = match target_expression {
+        // Pun: a write without an id still writes its array: `$a[] = ...` the array appended to, an offset whose
+        // key has no id the variable at its root. A foreach that rewrites `$a[$k]` must see either.
+        Expression::ArrayAppend(append) => get_block_expression_id(append.array, context, block_context)
+            .or_else(|| get_root_expression_id(append.array)),
+        Expression::ArrayAccess(access) => get_root_expression_id(access.array),
+        _ => None,
+    } {
+        artifacts.record_loop_assignment_target(written_id);
     }
 
     if let Some(source_expression) = source_expression {

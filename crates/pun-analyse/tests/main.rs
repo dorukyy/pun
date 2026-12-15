@@ -130,6 +130,7 @@ mod float_shape_keys;
 mod fluent_arguments;
 mod for_update_narrowing;
 mod foreach_conditional_holders;
+mod foreach_entry_offset_write;
 mod foreach_iteration_conditions;
 mod foreach_mixed_key;
 mod function_callable;

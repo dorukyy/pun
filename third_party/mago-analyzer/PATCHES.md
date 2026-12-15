@@ -5388,3 +5388,15 @@ ArrayMapFunctionReturnTypeExtension maps each constant array of the union. The c
 of every array in the union, so each maps on its own (`array{}|array{home?: int, locker?: int}`).
 `crates/pun-analyse/tests/isset_union_offset_loop.rs` covers it, with a single shape and a list as controls, against
 PHPStan 2.3.5.
+
+## A foreach refines its array from writes below the current entry
+
+`statement/loop/foreach.rs` `assignments_only_target_current_entry()`: the loop rewrote the iterated array's value
+type from `$rows[$index]` only when the body assigned that entry itself, so `$rows[$index]['order'] = [$index]` left
+`order` optional after the loop, as the loop's widening merged it with the entry type. PHPStan's ForeachHandler
+rewrites the value type from the `$rows[$key]` dim fetch whatever the body wrote below it, so a target rooted at the
+current entry now keeps the refinement. `expression/assignment/mod.rs` `assign_to_expression()`: a write without an id
+recorded no loop assignment target, so `$rows[] = ...` beside an entry write did not stop the refinement; an append now
+records the array appended to, and an offset whose key has no id records its root variable.
+`crates/pun-analyse/tests/foreach_entry_offset_write.rs` covers it, with appends to the iterated array and below the
+entry and a whole-entry write as controls, against PHPStan 2.3.5.
