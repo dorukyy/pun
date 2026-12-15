@@ -152,7 +152,8 @@ impl ConstantArrayMap {
             return false;
         };
         // ArrayMapFunctionReturnTypeExtension prices the callback with the array's values: Pun does so for constant
-        // arrays and for a callback whose return names its own templates (`$basket->get(...)`)
+        // arrays, each of a union of them (`array{}|array{a?: T}`), and for a callback whose return names its own
+        // templates (`$basket->get(...)`)
         let templated = matches!(callback.types.as_ref(), [TAtomic::Callable(callable)]
             if callable.get_signature().and_then(|s| s.get_return_type()).is_some_and(|t| t.has_template_types()));
         invocation.argument_count() == 2
@@ -161,14 +162,18 @@ impl ConstantArrayMap {
                 || invocation
                     .get_argument(1, &[b"array"])
                     .and_then(|array| context.get_expression_type(array))
-                    .and_then(TUnion::get_single_array)
-                    .is_some_and(|array| match array {
-                        TArray::Keyed(keyed) => {
-                            keyed.known_items.is_some() != keyed.parameters.is_some()
-                        }
-                        TArray::List(list) => {
-                            list.known_elements.is_some() && list.element_type.is_never()
-                        }
+                    .is_some_and(|array| {
+                        array.types.iter().any(|atomic| !atomic.is_empty_array())
+                            && array.types.iter().all(|atomic| match atomic {
+                                TAtomic::Array(array) if array.is_empty() => true,
+                                TAtomic::Array(TArray::Keyed(keyed)) => {
+                                    keyed.known_items.is_some() != keyed.parameters.is_some()
+                                }
+                                TAtomic::Array(TArray::List(list)) => {
+                                    list.known_elements.is_some() && list.element_type.is_never()
+                                }
+                                _ => false,
+                            })
                     }))
     }
 

@@ -5378,3 +5378,13 @@ docblocks, which sets the flag `false`; `pun analyse` keeps the default.
 `crates/pun-lint/tests/rector/RecastingRemovalRector/Oracle/disjunction_native_scope.php.inc` covers it against
 Rector 2.9.2, with a direct guard and an early return on `||` as the controls.
 `crates/pun-analyse/tests/disjunction_holders.rs` checks the PHPDoc scope against PHPStan 2.3.5.
+
+## array_map() prices its callback for each array of a union
+
+`plugin/libraries/stdlib/array/array_map.rs` `callback_invocations()`: the callback was priced only for a single array
+argument, so for `array{}|array{home?: array{cents: int}, locker?: array{cents: int}}` `get_return_type()` found no
+callback result, and the stub's `array<K, U>` gave `array<'home'|'locker'|int<0, max>, int>`. PHPStan's
+ArrayMapFunctionReturnTypeExtension maps each constant array of the union. The callback is now priced with the values
+of every array in the union, so each maps on its own (`array{}|array{home?: int, locker?: int}`).
+`crates/pun-analyse/tests/isset_union_offset_loop.rs` covers it, with a single shape and a list as controls, against
+PHPStan 2.3.5.

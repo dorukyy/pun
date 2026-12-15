@@ -53,32 +53,48 @@ impl FunctionReturnTypeProvider for ArrayMapProvider {
         let Some(callback) = invocation.get_argument(0, &[b"callback"]) else {
             return Vec::new();
         };
-        let Some(array) = invocation
+        // Pun: ArrayMapFunctionReturnTypeExtension maps each array of a union (`array{}|array{a?: T}`), so the
+        // callback is priced with the values of every one
+        let Some(arrays) = invocation
             .get_argument(1, &[b"array"])
             .and_then(|argument| context.get_expression_type(argument))
-            .and_then(TUnion::get_single_array)
+            .and_then(|array_type| {
+                array_type
+                    .types
+                    .iter()
+                    .map(|atomic| if let TAtomic::Array(array) = atomic { Some(array) } else { None })
+                    .collect::<Option<Vec<_>>>()
+            })
         else {
             return Vec::new();
         };
         if invocation.argument_count() != 2 || context.get_expression_type(callback).is_none_or(TUnion::is_null) {
             return Vec::new();
         }
-        let values: Vec<_> = match array {
-            TArray::Keyed(array) => array
-                .known_items
-                .iter()
-                .flat_map(|items| items.values())
-                .map(|(_, value)| value.clone())
-                .chain(array.parameters.iter().map(|(_, value)| (**value).clone()))
-                .collect(),
-            TArray::List(array) => array
-                .known_elements
-                .iter()
-                .flat_map(|items| items.values())
-                .map(|(_, value)| value.clone())
-                .chain((!array.element_type.is_never()).then(|| (*array.element_type).clone()))
-                .collect(),
-        };
+        let mut values: Vec<TUnion> = Vec::new();
+        for array in arrays {
+            let array_values: Vec<_> = match array {
+                TArray::Keyed(array) => array
+                    .known_items
+                    .iter()
+                    .flat_map(|items| items.values())
+                    .map(|(_, value)| value.clone())
+                    .chain(array.parameters.iter().map(|(_, value)| (**value).clone()))
+                    .collect(),
+                TArray::List(array) => array
+                    .known_elements
+                    .iter()
+                    .flat_map(|items| items.values())
+                    .map(|(_, value)| value.clone())
+                    .chain((!array.element_type.is_never()).then(|| (*array.element_type).clone()))
+                    .collect(),
+            };
+            for value in array_values {
+                if !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+        }
         values
             .into_iter()
             .map(|value| CallbackInvocation {

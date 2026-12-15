@@ -157,6 +157,7 @@ mod integer_power;
 mod interface_static;
 mod invalid_throws;
 mod isset_native_certainty;
+mod isset_union_offset_loop;
 mod larastan;
 mod larastan_app;
 mod larastan_types;

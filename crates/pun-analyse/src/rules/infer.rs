@@ -620,7 +620,9 @@ impl Definedness {
         if let Some(t) = local.filter(|_| variable) {
             found.read.insert(span, (**t).clone());
         }
-        let impossible = block.variable_state.impossible;
+        // A scope that never runs, such as the right operand of an always true `||` in a loop's first pass, observes
+        // nothing a reachable pass must agree with
+        let impossible = block.variable_state.impossible || block.flags.has_returned();
         let found = &mut *found;
         let inserted = !found.defined.contains_key(&span);
         let entry = found.defined.entry(span).or_insert(now);
