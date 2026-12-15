@@ -1638,3 +1638,13 @@ spliced in a loop became a bare `list`, its elements mixed. PHPStan compares a c
 list now has no general key type, as a keyed array without parameters, and its known elements are compared one by one.
 `crates/pun-analyse/tests/splice_list_property.rs` covers it, with keyed-array and non-matching-list controls, against
 PHPStan 2.3.5.
+
+## An assertion without a negation contradicts nothing
+
+`assertion.rs` `negated_hash()`: an assertion whose `get_negation()` is `Any` (`=non-empty-countable`, the haystack fact
+of a true strict `in_array()`, and the other assertions `is_negation_of()` has no opposite for) hashed as `any`. Mago's
+algebra resolves a unit clause against the literal with its negated hash, so after `$has = in_array('qty', $m, true)`
+stored `$has || $m is any`, a later `in_array('title', $m, true)` asserting `$m =non-empty-countable` dropped the `any`
+literal and proved `$has` true. PHPStan specifies no falsey haystack fact for `in_array()`. Such an assertion now hashes
+its negation as a literal no clause holds. `crates/pun-analyse/tests/in_array_assigned_result.rs` covers it, with the
+assignment's own narrowing and the call's truthy narrowing as controls, against PHPStan 2.3.5.
