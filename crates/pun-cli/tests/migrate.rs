@@ -1309,6 +1309,62 @@ fn rector_warnings_on_stdout() {
     );
 }
 
+/// Issue #342: PHPStan prints an object type through its reflection, which PHPStan 2.3.5 (`.oracle/rector-bin`) does
+/// for an intersection and 2.4.0 (installed with Rector 2.9.4) for every object type, such as the Laravel sets'
+/// `AddParamTypeDeclaration`s. `vendor/bin/rector` accepts this rector.php; migrate read it as an empty reason. A plain
+/// object type is the control. When PHP fails, the reason is never empty: an exception without a message names
+/// itself, and with no reason after the marker the error is PHP's stdout, else its exit status.
+#[test]
+fn rector_types_needing_reflection_and_silent_failures() {
+    let Some(vendor) = oracle("rector-bin/vendor") else {
+        return;
+    };
+    let rector = "<?php\n\nuse PHPStan\\Type\\IntersectionType;\nuse PHPStan\\Type\\ObjectType;\nuse Rector\\Config\\RectorConfig;\nuse Rector\\TypeDeclaration\\Rector\\ClassMethod\\AddParamTypeDeclarationRector;\nuse Rector\\TypeDeclaration\\ValueObject\\AddParamTypeDeclaration;\n\nreturn RectorConfig::configure()\n    ->withPaths([__DIR__.'/src'])\n    ->withConfiguredRule(AddParamTypeDeclarationRector::class, [\n        new AddParamTypeDeclaration('App\\Repository', 'save', 0, new IntersectionType([new ObjectType('App\\Model'), new ObjectType('Countable')])),\n        new AddParamTypeDeclaration('App\\Repository', 'find', 0, new ObjectType('App\\Model')),\n    ]);\n";
+    let d = project(
+        "rector-type-reflection",
+        &[
+            ("composer.json", "{\"require\":{\"php\":\"^8.4\"}}"),
+            ("rector.php", rector),
+            ("src/a.php", "<?php\n"),
+        ],
+    );
+    std::os::unix::fs::symlink(vendor, d.join("vendor")).unwrap();
+    let (out, err, code) = pun(&d, &["migrate", "--yes"]);
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
+    let toml = read(&d, "pun.toml");
+    assert!(
+        toml.contains("\"refactor/add-param-type\" = { items = [{ class-name = 'App\\Repository', method-name = \"save\", position = 0, param-type = '(\\App\\Model & \\Countable)' }, { class-name = 'App\\Repository', method-name = \"find\", position = 0, param-type = '\\App\\Model' }] }\n"),
+        "{toml}"
+    );
+    std::fs::remove_file(d.join("pun.toml")).unwrap();
+    let file = d.join("rector.php");
+    for (php, reason) in [
+        (
+            "<?php\nthrow new RuntimeException();\n",
+            format!("RuntimeException thrown in {} on line 2", file.display()),
+        ),
+        (
+            "<?php\necho \"no reason\\n\";\nexit(3);\n",
+            "no reason".into(),
+        ),
+        (
+            "<?php\nexit(3);\n",
+            "PHP printed nothing and ended with exit status: 3".into(),
+        ),
+    ] {
+        std::fs::write(&file, php).unwrap();
+        let (_, err, code) = pun(&d, &["migrate", "--yes"]);
+        assert_eq!(
+            (err, code),
+            (
+                format!("x can't read rector.php with Rector: {reason}\n"),
+                Some(2)
+            ),
+            "{php}"
+        );
+    }
+}
+
 /// Issue #22: rector.php's settings that pun.toml has no equivalent for are listed under "Not migrated", by the
 /// `RectorConfig` method that sets them, and the ones left at Rector's defaults are not (`withIndent(' ', 4)`).
 #[test]
