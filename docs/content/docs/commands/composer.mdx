@@ -3,7 +3,7 @@ title: pun composer
 description: Run other Composer commands.
 ---
 
-Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec` and `validate`.
+Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate` and `config`.
 
 ## Usage
 
@@ -22,6 +22,10 @@ pun composer exec phpstan -- analyse --memory-limit=1G
 pun composer exec --list
 pun composer validate
 pun composer validate --strict --with-dependencies
+pun composer config process-timeout 600
+pun composer config --no-plugins allow-plugins.pestphp/pest-plugin true
+pun composer config --global github-oauth.github.com <token>
+pun composer config --list --source
 ```
 
 ## Options
@@ -81,6 +85,22 @@ For `validate`:
 | `-A`, `--with-dependencies` | Also check `vendor/<name>/composer.json` of every installed package. |
 | `--strict` | Exit 1 for warnings too. |
 
+For `config`:
+
+| Option | Description |
+| --- | --- |
+| `<setting-key> [setting-value]...` | Without a value, show the setting; with one or more, write it. |
+| `-g`, `--global` | Use the global `config.json` (and `auth.json`) in `COMPOSER_HOME`. |
+| `-f`, `--file=<file>` | Use another `composer.json` or `config.json`. |
+| `-l`, `--list` | List every setting, with the raw value first where it differs. |
+| `--source` | Show where each value comes from. |
+| `--absolute` | Show `*-dir` settings as absolute paths. |
+| `--unset` | Remove the setting. |
+| `-j`, `--json` | Read the value as JSON (`extra.*`, `policy.*.ignore`, `audit.ignore`, repositories). |
+| `-m`, `--merge` | Merge the JSON value with the current one. |
+| `--append` | Add a repository last, not first. |
+| `--no-plugins` | Taken, as in Composer. This command runs no plugins. |
+
 For every command, before or after its name:
 
 | Option | Description |
@@ -126,21 +146,29 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 - Checks that `composer.lock` is up to date and has every requirement.
 - A `composer.json` that Composer can't load (a parse error, a value the schema refuses, a package requiring itself) is an error, not a report.
 
+`config`:
+
+- Reads a setting as Composer does: from composer.json, the global `config.json` and `auth.json`, `COMPOSER_AUTH` and the `COMPOSER_*` variables, then Composer's defaults; `--list` shows them all.
+- Writes config settings (each with Composer's check of its value), root properties (`name`, `description`, `minimum-stability`, `keywords`, `license`, …), `extra.*`, `suggest.*`, `scripts.*`, repositories, policies and credentials (`github-oauth`, `gitlab-token`, `http-basic`, `bearer`, …, into `auth.json`, readable by its owner only).
+- Edits the file as Composer's `JsonManipulator` does, keeping its indentation and layout, byte for byte; where it can't, it rewrites the file as Composer does.
+
 ## Limitations
 
-- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec` and `validate` exist. Any other command exits 2.
+- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec`, `validate` and `config` exist. Any other command exits 2.
 - `exec` doesn't take Composer's `--help`, `--version` or `--profile` after the binary: put them before `exec`, or after `--` for the binary.
 - `run-script` without a script name outside a terminal exits 2.
 - `validate` reads `time` in the forms Composer documents (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`) and ISO 8601's, and reports no error for any other value or for an impossible date in those forms (`2020-13-01`). Composer reports a value PHP's `DateTime` can't parse.
 - When a JSON parse error's excerpt cuts a multibyte character in two, `validate` prints `�` where Composer prints the partial byte.
 - `validate` sends no `command` event to Composer plugins, so a plugin can't change its exit code.
 - Where Composer itself crashes on a value of the wrong type (a number as a constraint, a list mixing licenses and numbers), `validate` reports what Composer reports without the crash.
+- `config` doesn't open an editor (`--editor`) and exits 2.
+- `config` doesn't check the file it wrote against Composer's schema, as Composer does (which puts the old file back when it doesn't hold); for a value that isn't JSON, it gives only the first line of Composer's message.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Written, valid (warnings allowed), or the script or binary succeeded. |
+| 0 | Written, valid (warnings allowed), the setting shown or written, or the script or binary succeeded. |
 | 1 | Written, but a package is missing from `vendor/`, or `--strict-psr` found a violation; or `validate --strict` found warnings. |
 | 2 | Unknown command or script; `--strict-ambiguous` found an ambiguous class or path; `validate` found errors (publish and lock errors included, unless left out by an option); or another error. |
 | 3 | `validate`: the `composer.json` is missing or unreadable. |
