@@ -388,7 +388,15 @@ impl crate::AnalyseExtension for Larastan {
         registry
             .register_method_provider(ModelForwards(contents.to_vec(), Arc::clone(&self.passthru)));
         registry.register_method_provider(ConsoleTypes(Arc::clone(&self.commands)));
-        registry.register_method_provider(AppMethods(Arc::clone(&self.app), contents.to_vec()));
+        let resolved: std::collections::HashMap<u32, Vec<u8>> = names
+            .iter()
+            .map(|(start, _, name, _)| (start, name.to_vec()))
+            .collect();
+        registry.register_method_provider(AppMethods(
+            Arc::clone(&self.app),
+            contents.to_vec(),
+            resolved.clone(),
+        ));
         registry.register_function_provider(AppFunctions(
             Arc::clone(&self.app),
             self.switches.contains(LarastanSwitches::INFER_FROM_USAGE),
@@ -403,12 +411,7 @@ impl crate::AnalyseExtension for Larastan {
         });
         registry.register_expression_hook(ContainerOffsets(Arc::clone(&self.app)));
         registry.register_expression_hook(forwards::LateBuilders);
-        registry.register_expression_hook(ScopeStaticCalls(
-            names
-                .iter()
-                .map(|(start, _, name, _)| (start, name.to_vec()))
-                .collect(),
-        ));
+        registry.register_expression_hook(ScopeStaticCalls(resolved));
         crate::laravel::register_models(registry, Arc::clone(&self.models));
     }
 

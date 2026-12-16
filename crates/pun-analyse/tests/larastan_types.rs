@@ -162,6 +162,8 @@
 //! invariant template) has its errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
 //! Type/PunCollectionFilterOffsetsTest.json (`filter()` callbacks that check an offset of an array shape) has its
 //! assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
+//! Type/PunCollectionFilterAssertsTest.json (`filter()` and `reject()` callbacks that call `filled()` or `blank()` or
+//! check `instanceof`) has its assertions from PHPStan 2.4.0 with Larastan 3.16.0 at level max in a Laravel 13.47.0 app.
 //! Type/PunRequireExtendsClassStringsTest.json (a class string narrowed by `is_a(..., true)` on a model and on an
 //! interface with `@phpstan-require-extends Model`) has its assertions from PHPStan 2.3.7 with Larastan 3.15.0 at level
 //! 8 in a Laravel 13.44.1 app.
