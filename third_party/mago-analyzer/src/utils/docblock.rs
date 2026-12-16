@@ -304,6 +304,13 @@ where
                         },
                     );
 
+                    // Pun: the trait's templates as the using class's `@use` gives them
+                    let variable_type = crate::statement::function_like::trait_context_templates(
+                        context,
+                        block_context,
+                        variable_type,
+                    );
+
                     Some((variable_name, variable_type, var_tag.r#type.span()))
                 }
                 Err(type_error) => {

@@ -1107,8 +1107,8 @@ fn expand_type_union<A: Arena>(
 
 /// Pun: a trait method analysed in the context of `trait_context_class` sees the trait's templates as the class's
 /// `@use Trait<...>` gives them (PHPStan resolves the trait's PHPDoc with the using class's template type map), also
-/// inside the bound of a method template (`@template TPicked of TRow`).
-fn trait_context_templates<A: Arena>(
+/// inside the bound of a method template (`@template TPicked of TRow`), and in an inline `@var` tag of its body.
+pub(crate) fn trait_context_templates<A: Arena>(
     context: &Context<'_, '_, A>,
     block_context: &BlockContext<'_>,
     union: TUnion,

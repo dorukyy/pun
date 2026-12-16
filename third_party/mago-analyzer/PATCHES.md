@@ -5404,3 +5404,12 @@ recorded no loop assignment target, so `$rows[] = ...` beside an entry write did
 records the array appended to, and an offset whose key has no id records its root variable.
 `crates/pun-analyse/tests/foreach_entry_offset_write.rs` covers it, with appends to the iterated array and below the
 entry and a whole-entry write as controls, against PHPStan 2.3.5.
+
+## Trait templates bound by `@use` in an inline `@var` tag
+
+`utils/docblock.rs` `get_docblock_variables()` now passes each `@var` type through `trait_context_templates()` (made
+`pub(crate)` in `statement/function_like/mod.rs`). With `@use MakesRows<Apple>`, an inline `@var list<TRow>` in the
+trait's method body kept `TRow of object`, so `return new Box($rows)` was reported against the bound `Box<Apple>`
+return type. PHPStan resolves the inline tag with the using class's template type map, as it does the method's own
+PHPDoc (shipfastlabs/pun#346). `crates/pun-analyse/tests/trait_use_templates.rs` covers it, with a `@var` of another
+class and an unbound use as controls, against PHPStan 2.3.5.
