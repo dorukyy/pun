@@ -1142,6 +1142,21 @@ pub(crate) fn build(
     );
     let (scanned, mut sources, mut used_aliases, mut api) = scanned?;
     for chunk in scanned {
+        // BetterReflectionProvider::getFunction(): a package's function is located in its file before the stubs, and
+        // NativeFunctionReflectionProvider gives way to it unless its path names a polyfill, so Laravel's `defer()`
+        // is not Swoole's
+        for (key, function) in &chunk.function_likes {
+            if key.0.is_empty()
+                && (metadata.function_likes.get(key)).is_some_and(|f| f.flags.is_built_in())
+                && (sources.scanned.get(&function.span.file_id))
+                    .and_then(|s| s.file.path.as_ref())
+                    .is_some_and(|p| {
+                        !(p.to_string_lossy().to_ascii_lowercase()).contains("polyfill")
+                    })
+            {
+                metadata.function_likes.remove(key);
+            }
+        }
         metadata.extend(chunk);
     }
     if !used_aliases.is_empty() {
