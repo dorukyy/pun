@@ -114,11 +114,21 @@ CASES = [
     ('licenses-locked-no-lock', APP, ['licenses', '--locked'], {'lock': False}),
     ('licenses-no-composer-json', {}, ['licenses'], {'lock': False}),
     # check-platform-reqs
+    ('platform-json', APP, ['check-platform-reqs', '--format=json'], {}),
+    ('platform-json-provided', PLATFORM_OK, ['check-platform-reqs', '--format=json'], {}),
+    ('platform-json-failed', PLATFORM, ['check-platform-reqs', '--format=json'], {}),
+    ('platform-json-failed-no-dev', PLATFORM, ['check-platform-reqs', '--format=json', '--no-dev'], {}),
+    ('platform-json-lock', PLATFORM, ['check-platform-reqs', '--format=json', '--lock'], {'installed': False}),
+    ('platform-json-lock-no-dev', PLATFORM, ['check-platform-reqs', '--format=json', '--lock', '--no-dev'], {}),
+    ('platform-json-no-vendor', APP, ['check-platform-reqs', '--format=json', '--no-dev'], {'installed': False}),
+    ('platform-no-vendor-no-lock', APP, ['check-platform-reqs'], {'lock': False}),
+    ('platform-text', PLATFORM, ['check-platform-reqs'], {}),
     # suggests
     # fund
     # show
     # outdated
     # depends and prohibits
+    ('platform-text-unknown-format', APP, ['check-platform-reqs', '--format=xml'], {}),
 ]
 
 

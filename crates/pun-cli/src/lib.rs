@@ -10,6 +10,7 @@ mod analyse_report;
 mod baseline;
 mod cache;
 mod composer;
+mod composer_check_platform_reqs;
 mod composer_config;
 mod composer_licenses;
 mod console;
