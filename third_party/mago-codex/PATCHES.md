@@ -1648,3 +1648,14 @@ stored `$has || $m is any`, a later `in_array('title', $m, true)` asserting `$m 
 literal and proved `$has` true. PHPStan specifies no falsey haystack fact for `in_array()`. Such an assertion now hashes
 its negation as a literal no clause holds. `crates/pun-analyse/tests/in_array_assigned_result.rs` covers it, with the
 assignment's own narrowing and the call's truthy narrowing as controls, against PHPStan 2.3.5.
+
+## A `@param` type keeps the native members it says nothing about
+
+`scanner/function_like.rs`: a `@param` type replaced the native type, so `@param array<string, string>` on
+`array|string|int` typed the parameter `array<string, string>`, and `is_array($record)` in the body was reported as
+always true, with the code after it unreachable (shipfastlabs/pun#258). PHPStan's `TypehintHelper::decideType()`
+keeps the native members the PHPDoc type does not describe (`array<string, string>|int|string`). The `@return` tag
+already went through `merge_return_type_with_native()`; it is renamed `merge_documented_type_with_native()` in
+`scanner/ttype.rs`, and a `@param` tag in a host or vendored file now goes through it too.
+`crates/pun-analyse/tests/fixtures/coverage/param-native-union` covers it, with a nullable native type and a PHPDoc
+type that describes every native member as controls, against PHPStan 2.3.5.

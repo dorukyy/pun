@@ -228,14 +228,15 @@ where
     }))
 }
 
-/// Merges a `@return` type with the declared return type: nullability is kept as for any docblock, and so is every
-/// declared member the docblock says nothing about, so `@return iterable<object>` on `iterable|Output` still allows
-/// an `Output`.
+/// Merges a `@return` or `@param` type with the declared type (`TypehintHelper::decideType()`): nullability is kept as
+/// for any docblock, and so is every declared member the docblock says nothing about, so `@return iterable<object>` on
+/// `iterable|Output` still allows an `Output`, and `@param array<string, string>` on `array|string|int` still accepts
+/// a `string` or an `int`.
 ///
 /// A declared member is described by the docblock when it contains one of the docblock's members; a docblock member
 /// that no single declared member contains describes every declared member it may overlap, so `iterable<object>` on
 /// `array|Traversable` describes both.
-pub fn merge_return_type_with_native(docblock_type: TypeMetadata, real_type: Option<&TypeMetadata>) -> TypeMetadata {
+pub fn merge_documented_type_with_native(docblock_type: TypeMetadata, real_type: Option<&TypeMetadata>) -> TypeMetadata {
     let merged = merge_type_preserving_nullability(docblock_type, real_type);
     let Some(real_type) = real_type else {
         return merged;

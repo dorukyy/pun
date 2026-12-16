@@ -61,7 +61,7 @@ use crate::scanner::parameter::scan_function_like_parameter;
 use crate::scanner::parameter::scan_function_like_parameter_with_constants;
 use crate::scanner::ttype::get_type_metadata_from_hint;
 use crate::scanner::ttype::get_type_metadata_from_type;
-use crate::scanner::ttype::merge_return_type_with_native;
+use crate::scanner::ttype::merge_documented_type_with_native;
 use crate::scanner::ttype::merge_type_preserving_nullability;
 use crate::scanner::typing_error_issue;
 use crate::scanner::version_claim::evaluate_version_attributes;
@@ -604,7 +604,11 @@ fn scan_function_like_docblock<A>(
                 };
 
                 let real_type = parameter_metadata.type_metadata.as_ref();
-                let resulting_type = merge_type_preserving_nullability(resulting_type, real_type);
+                let resulting_type = if matches!(context.file.file_type, FileType::Host | FileType::Vendored) {
+                    merge_documented_type_with_native(resulting_type, real_type)
+                } else {
+                    merge_type_preserving_nullability(resulting_type, real_type)
+                };
 
                 parameter_metadata.set_type_metadata(Some(resulting_type));
             }
@@ -729,7 +733,7 @@ fn scan_function_like_docblock<A>(
                 } else {
                     let real_type = metadata.return_type_declaration_metadata.as_ref();
                     if matches!(context.file.file_type, FileType::Host | FileType::Vendored) {
-                        merge_return_type_with_native(return_type_signature, real_type)
+                        merge_documented_type_with_native(return_type_signature, real_type)
                     } else {
                         merge_type_preserving_nullability(return_type_signature, real_type)
                     }
