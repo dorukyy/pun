@@ -1022,10 +1022,35 @@ impl ModelAttributes {
             return None;
         };
         let method = String::from_utf8_lossy(method.get_known_literal_value()?).into_owned();
-        let [TAtomic::Object(TObject::Named(object))] = value.types.as_ref() else {
-            return None;
+        let returned = match value.types.as_ref() {
+            [TAtomic::Object(TObject::Named(object))] => self.property(codebase, object, name)?,
+            // `Enum::cases()`: each case's `name` or `value` (getInstanceProperty() on the union of the cases)
+            enums if !enums.is_empty() => {
+                let mut types = Vec::new();
+                for atomic in enums {
+                    let TAtomic::Object(TObject::Enum(e)) = atomic else {
+                        return None;
+                    };
+                    let class = codebase.get_class_like(e.name.as_bytes())?;
+                    let cases: Vec<_> = match e.case {
+                        Some(case) => class.enum_cases.get(&case).into_iter().collect(),
+                        None => class.enum_cases.values().collect(),
+                    };
+                    for case in cases {
+                        types.push(match name {
+                            "name" => TAtomic::Scalar(TScalar::literal_string(case.name)),
+                            "value" => case.value_type.clone()?,
+                            _ => return None,
+                        });
+                    }
+                }
+                if types.is_empty() {
+                    return None;
+                }
+                TUnion::from_vec(types)
+            }
+            _ => return None,
         };
-        let returned = self.property(codebase, object, name)?;
         collections::proxy_result(codebase, &method, value, || Some(returned), collection)
     }
 }

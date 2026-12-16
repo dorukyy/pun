@@ -155,6 +155,9 @@
 //! Type/PunHttpMixinsTest.json (fluent calls through `Http\Client\Factory`'s `@mixin PendingRequest` and a plain
 //! class's `@mixin`, which no Larastan extension forwards, so `$this` is the mixin object) has its assertions from
 //! PHPStan 2.4.0 with Larastan 3.16.0 at level max in a Laravel 13.47.0 app.
+//! Type/PunHigherOrderEnumsTest.json (an enum's `value` and `name` read through the higher-order `map`, `sum` and
+//! `filter` on `collect(Enum::cases())`) has its assertions from PHPStan 2.4.0 with Larastan 3.16.0 at level max in a
+//! Laravel 13.47.0 app.
 //! Type/PunInvariantMixedArraysTest.json (`Collection<K, array>` returned as `Collection<K, array<mixed>>`, an
 //! invariant template) has its errors from PHPStan 2.3.7 with Larastan 3.15.0 at level 8 in a Laravel 13.44.1 app.
 //! Type/PunCollectionFilterOffsetsTest.json (`filter()` callbacks that check an offset of an array shape) has its
