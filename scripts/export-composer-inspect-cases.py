@@ -124,6 +124,16 @@ CASES = [
     ('platform-no-vendor-no-lock', APP, ['check-platform-reqs'], {'lock': False}),
     ('platform-text', PLATFORM, ['check-platform-reqs'], {}),
     # suggests
+    ('suggests', PINNED, ['suggests'], {}),
+    ('suggests-all', PINNED, ['suggests', '--all'], {}),
+    ('suggests-by-suggestion', PINNED, ['suggests', '--by-suggestion'], {}),
+    ('suggests-both', PINNED, ['suggests', '--by-suggestion', '--by-package', '--all'], {}),
+    ('suggests-list', PINNED, ['suggests', '--list', '--all'], {}),
+    ('suggests-no-dev', PINNED, ['suggests', '--all', '--no-dev'], {}),
+    ('suggests-no-dev-excluded', PINNED, ['suggests', '--no-dev', 'acme/dev-tool'], {}),
+    ('suggests-package', PINNED, ['suggests', 'acme/dev-tool'], {}),
+    ('suggests-missing', PINNED, ['suggests', 'acme/nope', 'acme/other'], {}),
+    ('suggests-no-lock', PINNED, ['suggests', '--all'], {'lock_removed': True}),
     # fund
     # show
     # outdated

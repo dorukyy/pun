@@ -13,6 +13,7 @@ mod composer;
 mod composer_check_platform_reqs;
 mod composer_config;
 mod composer_licenses;
+mod composer_suggests;
 mod console;
 mod exec;
 mod extensions;

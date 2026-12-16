@@ -209,6 +209,9 @@ enum ComposerCmd {
     Licenses(crate::composer_licenses::LicensesArgs),
     /// Check the platform requirements against the PHP Pun runs, as `composer check-platform-reqs` does.
     CheckPlatformReqs(crate::composer_check_platform_reqs::CheckPlatformReqsArgs),
+    /// Show the packages the dependencies suggest, as `composer suggests` does.
+    #[command(visible_alias = "suggest")]
+    Suggests(crate::composer_suggests::SuggestsArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -369,6 +372,7 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::Config(c) => crate::composer_config::run_config(&c, &globals),
         ComposerCmd::Licenses(l) => crate::composer_licenses::run(&l, &globals),
         ComposerCmd::CheckPlatformReqs(c) => crate::composer_check_platform_reqs::run(&c, &globals),
+        ComposerCmd::Suggests(s) => crate::composer_suggests::run(&s, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);
