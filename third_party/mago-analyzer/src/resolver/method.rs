@@ -138,6 +138,8 @@ pub struct MethodCandidate<'ctx> {
     /// The template a `@mixin T` resolved to, when the carrier's argument for `T` is itself a template
     /// (`Proxy<TModel>`): `$this`/`static` bind to it, as `TemplateObjectType::getMethod()` does.
     pub static_generic: Option<TGenericParameter>,
+    /// Whether the method was found on one of the class's `@mixin` types.
+    pub from_mixin: bool,
 }
 
 /// Holds the results of resolving a method call, including valid targets and summary flags.
@@ -583,6 +585,7 @@ where
             mixin_without_magic_method,
             receiver_object,
             static_generic,
+            from_mixin,
         } = candidate;
         let declaring_class_metadata =
             context.codebase.get_class_like_by_name(declaring_method_id.get_class_name()).unwrap_or(metadata);
@@ -618,7 +621,16 @@ where
             // MixinMethodsClassReflectionExtension returns the method of the resolved mixin type: a template
             // mixin's `$this`/`static` is the template (`TemplateObjectType::getMethod()`).
             (Some(generic), _) => (StaticClassType::Generic(generic), None),
-            (None, Some(receiver)) if context.settings.mixin_receiver_binding => {
+            (None, Some(receiver))
+                if context.settings.mixin_receiver_binding
+                    && (!from_mixin
+                        || context.settings.mixin_receiver_classes.is_empty()
+                        || receiver.get_name().is_some_and(|name| {
+                            context.settings.mixin_receiver_classes.iter().any(|class| {
+                                context.codebase.is_instance_of(name.as_bytes(), class.as_bytes())
+                            })
+                        })) =>
+            {
                 let declaring_object = match object {
                     TObject::Named(named) => Some(named),
                     // A non-named mixin object (an enum) carries no type parameters;
@@ -801,6 +813,7 @@ where
             classname: name,
             mixin_without_magic_method: None,
             receiver_object: is_intersection_member.then(|| outer_object.clone()),
+            from_mixin: false,
             static_generic: None,
         });
     } else if !class_metadata.require_extends.is_empty() || !class_metadata.require_implements.is_empty() {
@@ -823,6 +836,7 @@ where
                     classname: *required_class,
                     mixin_without_magic_method: None,
                     receiver_object: None,
+                    from_mixin: false,
                     static_generic: None,
                 });
                 break;
@@ -885,6 +899,7 @@ where
                     classname: mixin_class_name,
                     mixin_without_magic_method: mixin_info,
                     receiver_object: Some(outer_object.clone()),
+                    from_mixin: true,
                     static_generic: mixin_generic,
                 });
             }

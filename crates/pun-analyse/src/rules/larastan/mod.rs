@@ -414,6 +414,21 @@ impl crate::AnalyseExtension for Larastan {
 
     fn settings(&self, settings: &mut mago_analyzer::settings::Settings) {
         settings.mixin_receiver_binding = true;
+        // The receivers whose calls Larastan's extensions forward (EloquentBuilderForwardsCallsExtension,
+        // RelationForwardsCallsExtension, ModelForwardsCallsExtension, FacadesMethodsExtension,
+        // ManagersMethodsExtension) bind `$this` to themselves; another class's `@mixin` is
+        // MixinMethodsClassReflectionExtension's, whose `$this` is the mixin object (`Http\Client\Factory`'s
+        // `@mixin PendingRequest`, #344)
+        settings.mixin_receiver_classes = [
+            "Illuminate\\Database\\Eloquent\\Builder",
+            "Illuminate\\Database\\Eloquent\\Relations\\Relation",
+            "Illuminate\\Database\\Eloquent\\Model",
+            "Illuminate\\Support\\Facades\\Facade",
+            "Illuminate\\Support\\Manager",
+        ]
+        .into_iter()
+        .map(mago_word::word)
+        .collect();
     }
 
     fn typed_expressions<'arena>(

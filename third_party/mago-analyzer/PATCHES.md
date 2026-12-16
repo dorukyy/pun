@@ -4080,16 +4080,20 @@ parameter is an array in the body: `@param mixed ...$tags` on a plain `$tags` le
 ## Template mixins
 
 `resolver/method.rs` `collect_mixin_types_into()` and `resolve_method_targets()`: a `@mixin TValue` whose carrier
-argument is itself a template (`@property-read Proxy<TModel> $each`) resolves to that template's bound, and the
-method's `$this`/`static` bind to the template (`StaticClassType::Generic`), as MixinMethodsClassReflectionExtension
-returns `TemplateObjectType::getMethod()`. `$this->each->makeHidden()` on a `Collection<TModel>` returns
-`TModel of Model`, not mixed. A named mixin's method binds to the mixin object too, unless
-`Settings::mixin_receiver_binding` (Pun sets it with Larastan, whose forwarding extensions answer for the receiver)
-keeps Mago's receiver binding. `static_to_receiver()` then replaces `static` in the mixin's type arguments with the
-calling object (`@mixin Foo<static>` on `ChildUsages` is `Foo<ChildUsages>`), as `getMethodCallType()` maps each
-StaticType in the result to the called-on type. Upstream 1.61 added a mixin depth to each collected entry, so Pun's
-entries are 4-tuples `(Word, TObject, Option<TGenericParameter>, usize)`: the template the mixin came from sits beside
-upstream's depth, in `collect_mixin_types()`, `collect_mixin_types_into()` and their `resolver/property.rs` caller.
+argument is itself a template (`@property-read Proxy<TModel> $each`) resolves to that template's bound, and the method's
+`$this`/`static` bind to the template (`StaticClassType::Generic`), as MixinMethodsClassReflectionExtension returns
+`TemplateObjectType::getMethod()`. `$this->each->makeHidden()` on a `Collection<TModel>` returns `TModel of Model`, not
+mixed. A named mixin's method binds to the mixin object too, unless `Settings::mixin_receiver_binding` (Pun sets it with
+Larastan, whose forwarding extensions answer for the receiver) keeps Mago's receiver binding.
+`Settings::mixin_receiver_classes`, when not empty, limits that binding, for a method found on a `@mixin`
+(`MethodCandidate::from_mixin`), to receivers that are instances of the listed classes (the ones Larastan's extensions
+forward: Eloquent builders, relations, models, facades and managers); any other receiver's named mixin binds to the
+mixin object, so `Http\Client\Factory`'s `@mixin PendingRequest` methods return `PendingRequest`. Without the binding,
+`static_to_receiver()` replaces `static` in the mixin's type arguments with the calling object (`@mixin Foo<static>` on
+`ChildUsages` is `Foo<ChildUsages>`), as `getMethodCallType()` maps each StaticType in the result to the called-on type.
+Upstream 1.61 added a mixin depth to each collected entry, so Pun's entries are 4-tuples `(Word, TObject,
+Option<TGenericParameter>, usize)`: the template the mixin came from sits beside upstream's depth, in
+`collect_mixin_types()`, `collect_mixin_types_into()` and their `resolver/property.rs` caller.
 
 ## Property values after an offset write
 

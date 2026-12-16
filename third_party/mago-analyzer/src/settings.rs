@@ -83,6 +83,11 @@ pub struct Settings {
     /// `true`.
     pub mixin_receiver_binding: bool,
 
+    /// With [`Settings::mixin_receiver_binding`], the receivers it applies to: instances of these classes. Empty means
+    /// every receiver. Another receiver's named mixin binds `$this`/`static` to the mixin object, as
+    /// MixinMethodsClassReflectionExtension does where no Larastan extension forwards the call. Defaults to empty.
+    pub mixin_receiver_classes: Vec<Word>,
+
     /// Keep context clauses over more than one expression across statements, where a later condition resolves them
     /// (`if ($a !== [] || $b !== null) { if ($a === []) { … } }` makes `$b` non-null). They are PHPStan's conditional
     /// expression holders, which narrow only the PHPDoc scope, so a run that reads PHPStan's native scope turns this
@@ -514,6 +519,7 @@ impl Settings {
             trait_context_class: None,
             phpdoc_union_resolver: None,
             mixin_receiver_binding: true,
+            mixin_receiver_classes: Vec::new(),
             multi_expression_clauses: true,
             template_arguments: crate::template_arguments::TemplateArgumentMode::Off,
             static_variables_from_usages: false,
