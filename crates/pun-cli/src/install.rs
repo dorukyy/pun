@@ -581,6 +581,7 @@ pub(crate) fn install_locked(
         download_only: a.download_only,
         prefer_source: a.prefer_source(),
         strict_ambiguous: false,
+        reinstall: vec![],
     };
     let strict_psr = a.check_strict_psr(manifest)?;
     let fetcher = fetcher(root, manifest);

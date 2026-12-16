@@ -12,6 +12,7 @@ mod cache;
 mod composer;
 mod composer_audit;
 mod composer_config;
+mod composer_reinstall;
 mod composer_status;
 mod console;
 mod exec;

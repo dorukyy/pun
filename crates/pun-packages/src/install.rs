@@ -51,6 +51,8 @@ pub struct Options {
     pub prefer_source: bool,
     /// `dump-autoload --strict-ambiguous`: count the ambiguous classes and folders (`DumpReport::ambiguous`).
     pub strict_ambiguous: bool,
+    /// `reinstall`: these packages (lowercase names) are removed and installed again even when nothing changed.
+    pub reinstall: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub struct Report {
     pub installed: Vec<Added>,
     pub updated: Vec<Updated>,
     pub removed: Vec<String>,
+    /// The packages `Options::reinstall` installed again.
+    pub reinstalled: Vec<String>,
     pub kept: usize,
     pub cached: usize,
     pub classes: usize,
@@ -165,7 +169,8 @@ pub fn install(
         None => None,
     };
     let changes = o.dry_run || o.download_only;
-    let inputs = (!changes)
+    // A reinstall changes vendor/ whatever the fingerprint says.
+    let inputs = (!changes && o.reinstall.is_empty())
         .then(|| fingerprint_inputs(&project, &packages, o, probe.as_ref(), env))
         .flatten();
     let record = (o.cache.as_deref())
@@ -195,7 +200,7 @@ pub fn install(
     }
     let before = previous(Path::new(&project.dirs.vendor))?;
     let isolate = o.cache.is_some() && o.link != LinkMode::Hardlink;
-    let todo = compare(&mut packages, &before, isolate, &mut report);
+    let todo = compare(&mut packages, &before, isolate, &o.reinstall, &mut report);
     if o.prefer_source
         && let Some(p) = (todo.iter().map(|&i| &packages[i])).find(|p| {
             p.package
@@ -574,6 +579,7 @@ fn compare(
     packages: &mut [Installed],
     before: &IndexMap<String, LockedPackage>,
     isolate: bool,
+    reinstall: &[String],
     report: &mut Report,
 ) -> Vec<usize> {
     let mut todo = vec![];
@@ -586,8 +592,13 @@ fn compare(
                     && old.reference() == p.package.reference()
                     && old.version() == p.package.version() =>
             {
-                report.kept += 1;
                 p.package = old.clone();
+                if reinstall.contains(&name) {
+                    report.reinstalled.push(name);
+                    todo.push(i);
+                    continue;
+                }
+                report.kept += 1;
                 if isolate
                     && p.path
                         .as_ref()
@@ -892,7 +903,10 @@ fn autoload_options(
         use_include_path: config_bool(config, "use-include-path"),
         prepend: config.get("prepend-autoloader") != Some(&Value::Bool(false)),
         suffix,
-        class_cache: o.cache.as_ref().map(|c| c.join("classes").join("v1")),
+        // A reinstall scans every package again, as Composer does, hand edits to the others included.
+        class_cache: (o.cache.as_ref())
+            .filter(|_| o.reinstall.is_empty())
+            .map(|c| c.join("classes").join("v1")),
     })
 }
 
@@ -915,7 +929,7 @@ fn dump_autoloader(
     let options = autoload_options(config, vendor, content_hash, o, !o.no_dev)?;
     events("pre-autoload-dump")?;
     // A dump kept from before has no count of the ambiguous classes.
-    let cache = o.cache.as_deref().filter(|_| !o.strict_ambiguous);
+    let cache = (o.cache.as_deref()).filter(|_| !o.strict_ambiguous && o.reinstall.is_empty());
     let kept = cache.zip(dump_key(project, packages, &options));
     let kept = kept.map(|(cache, key)| {
         let file =

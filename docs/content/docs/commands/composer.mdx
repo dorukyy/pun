@@ -3,7 +3,7 @@ title: pun composer
 description: Run other Composer commands.
 ---
 
-Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit` and `status`.
+Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit`, `status` and `reinstall`.
 
 ## Usage
 
@@ -29,6 +29,8 @@ pun composer config --list --source
 pun composer audit
 pun composer audit --locked --no-dev --format=json
 pun composer status -v
+pun composer reinstall 'acme/*'
+pun composer reinstall --type=library-plugin
 ```
 
 ## Options
@@ -123,6 +125,18 @@ For `status`:
 | `-v` | List what changed in each package: the files, git's status, the unpushed commits, the versions. |
 | `--no-plugins`, `--no-scripts` | Skip the plugins, or the `pre-status-cmd` and `post-status-cmd` scripts. |
 
+For `reinstall`:
+
+| Option | Description |
+| --- | --- |
+| `<packages>...` | The installed packages to reinstall. `*` matches any part of a name. |
+| `--type=<type>` | Reinstall the installed packages of this type instead. Repeatable. Can't be combined with package names. |
+| `--prefer-dist`, `--prefer-source`, `--prefer-install=<dist\|source\|auto>` | Where to install from. Pun installs from dist archives only, so a package with a source and `source` is an error. |
+| `--no-autoloader` | Don't write the autoloader. |
+| `-o`, `-a`, `--apcu-autoloader`, `--apcu-autoloader-prefix=<prefix>` | As for `dump-autoload`. |
+| `--ignore-platform-req=<req>`, `--ignore-platform-reqs` | Leave platform requirements out of `platform_check.php`. |
+| `--no-plugins`, `--no-scripts`, `--no-progress` | Skip the plugins, or the `pre-install-cmd` and `post-install-cmd` scripts; show no progress. |
+
 For every command, before or after its name:
 
 | Option | Description |
@@ -188,9 +202,16 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 - Like Composer, ignores empty files.
 - Asks git about a package installed from a git source: uncommitted changes to tracked files, commits on no remote branch (after `git fetch --all`), and a checkout moved from the locked reference.
 
+`reinstall`:
+
+- Removes the installed packages the names or types pick and installs them again as `vendor/composer/installed.json` has them, in the dev mode of the last install. Files edited, added or deleted in those packages are put back as the archive has them; the other packages are left as they are.
+- Takes the files from Pun's store, extracting the archive again when a file in the store's entry was edited, else from the archive in Composer's cache.
+- Warns about a pattern that matches no installed package. When nothing matches, exits 1, as Composer does.
+- Runs `pre-install-cmd` and `post-install-cmd`, then writes the autoloader, scanning every package again.
+
 ## Limitations
 
-- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit` and `status` exist. Any other command exits 2.
+- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit`, `status` and `reinstall` exist. Any other command exits 2.
 - `exec` doesn't take Composer's `--help`, `--version` or `--profile` after the binary: put them before `exec`, or after `--` for the binary.
 - `run-script` without a script name outside a terminal exits 2.
 - `validate` reads `time` in the forms Composer documents (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`) and ISO 8601's, and reports no error for any other value or for an impossible date in those forms (`2020-13-01`). Composer reports a value PHP's `DateTime` can't parse.
@@ -199,6 +220,7 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 - Where Composer itself crashes on a value of the wrong type (a number as a constraint, a list mixing licenses and numbers), `validate` reports what Composer reports without the crash.
 - `audit` doesn't report the cooldown policy's packages.
 - `status` reads only git checkouts among source installs; Composer also reads Mercurial, Fossil and Subversion ones.
+- `reinstall` installs from dist archives only; it can't reinstall a package from its source.
 - `config` doesn't open an editor (`--editor`) and exits 2.
 - `config` doesn't check the file it wrote against Composer's schema, as Composer does (which puts the old file back when it doesn't hold); for a value that isn't JSON, it gives only the first line of Composer's message.
 
@@ -207,7 +229,7 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 | Code | Meaning |
 | --- | --- |
 | 0 | Written, valid (warnings allowed), the setting shown or written, or the script or binary succeeded. |
-| 1 | `audit` found an advisory not ignored, an abandoned package under `--abandoned=fail`, or a package on a failing policy list; or no packages are installed while composer.json requires some. Written, but a package is missing from `vendor/`, or `--strict-psr` found a violation; or `validate --strict` found warnings. |
+| 1 | `reinstall` found no package to reinstall; `audit` found an advisory not ignored, an abandoned package under `--abandoned=fail`, or a package on a failing policy list; or no packages are installed while composer.json requires some. Written, but a package is missing from `vendor/`, or `--strict-psr` found a violation; or `validate --strict` found warnings. |
 | 2 | Unknown command or script; `--strict-ambiguous` found an ambiguous class or path; `validate` found errors (publish and lock errors included, unless left out by an option); or another error. |
 | 3 | `validate`: the `composer.json` is missing or unreadable. |
 | 1, 2, 4 and their sums | `status`: 1 for local changes, plus 2 for unpushed changes, plus 4 for version variations, as in Composer. |

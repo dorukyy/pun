@@ -61,7 +61,7 @@ pub struct Options {
 /// and reference in one place (the store links the same files there), so the files a scan lists under it and the
 /// classes they declare are kept, keyed by the package, its install path, the directory scanned, the exclusions and
 /// the Pun binary. Root paths, path repositories and source installs are scanned every time. A hand edit to a
-/// package in `vendor/` is not seen until the package is installed again.
+/// package in `vendor/` is not seen until the package is installed again, or `reinstall` scans every package.
 struct ClassCache<'a> {
     dir: &'a Path,
     packages: Vec<(String, String)>,
