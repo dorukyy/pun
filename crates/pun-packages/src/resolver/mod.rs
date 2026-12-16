@@ -85,7 +85,7 @@ fn root_aliases(links: &[(String, String)]) -> Result<Vec<Map<String, Value>>> {
     Ok(out)
 }
 
-fn stability_flags(
+pub(crate) fn stability_flags(
     links: &[(String, String)],
     minimum: u8,
     flags: &mut IndexMap<String, u8>,
@@ -143,7 +143,7 @@ fn references(links: &[(String, String)]) -> Result<HashMap<String, String>> {
     Ok(out)
 }
 
-fn links(manifest: &Map<String, Value>, kind: &str) -> Vec<(String, String)> {
+pub(crate) fn links(manifest: &Map<String, Value>, kind: &str) -> Vec<(String, String)> {
     (manifest
         .get(kind)
         .and_then(Value::as_object)

@@ -15,6 +15,7 @@ pub mod paths;
 pub mod php;
 pub mod plugin_host;
 pub mod plugins;
+pub mod query;
 pub mod resolver;
 pub mod scripts;
 pub mod store;

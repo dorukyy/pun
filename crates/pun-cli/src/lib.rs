@@ -11,6 +11,7 @@ mod baseline;
 mod cache;
 mod composer;
 mod composer_config;
+mod composer_licenses;
 mod console;
 mod exec;
 mod extensions;

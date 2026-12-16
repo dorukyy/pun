@@ -205,6 +205,8 @@ enum ComposerCmd {
     Validate(crate::validate::ValidateArgs),
     /// Read or write a setting of composer.json, or of the global config.json, as `composer config` does.
     Config(crate::composer_config::ConfigArgs),
+    /// Show the license of each dependency, as `composer licenses` does.
+    Licenses(crate::composer_licenses::LicensesArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -363,6 +365,7 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::Exec(e) => crate::exec::run(&e, &globals),
         ComposerCmd::Validate(v) => crate::validate::run(&v, &globals),
         ComposerCmd::Config(c) => crate::composer_config::run_config(&c, &globals),
+        ComposerCmd::Licenses(l) => crate::composer_licenses::run(&l, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);
