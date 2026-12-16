@@ -50,6 +50,12 @@ pub trait Repository {
     /// keep: a file `load` never asks for leaves no trace in the cache, and an error waits for the `load` that needs
     /// it.
     fn prefetch(&mut self, _names: &[String], _stabilities: &Stabilities) {}
+
+    /// The default-branch versions of `names` (`default-branch: true`), as JSON, without loading the other
+    /// versions: what `fund` reads. A repository asked before `load` runs.
+    fn default_branches(&mut self, _names: &[String]) -> Result<Vec<Map<String, Value>>> {
+        Ok(vec![])
+    }
 }
 
 #[derive(Default)]
@@ -173,6 +179,17 @@ impl Repository for ArrayRepository {
             .cloned()
             .collect())
     }
+
+    fn default_branches(&mut self, names: &[String]) -> Result<Vec<Map<String, Value>>> {
+        Ok((self.pending.iter())
+            .filter(|p| p.get("default-branch") == Some(&Value::Bool(true)))
+            .filter(|p| {
+                (p.get("name").and_then(Value::as_str))
+                    .is_some_and(|n| names.contains(&n.to_ascii_lowercase()))
+            })
+            .cloned()
+            .collect())
+    }
 }
 
 pub struct Filtered<'a> {
@@ -278,6 +295,11 @@ impl Repository for Filtered<'_> {
     fn prefetch(&mut self, names: &[String], stabilities: &Stabilities) {
         let names: Vec<String> = names.iter().filter(|n| self.allowed(n)).cloned().collect();
         self.inner.prefetch(&names, stabilities);
+    }
+
+    fn default_branches(&mut self, names: &[String]) -> Result<Vec<Map<String, Value>>> {
+        let names: Vec<String> = names.iter().filter(|n| self.allowed(n)).cloned().collect();
+        self.inner.default_branches(&names)
     }
 }
 

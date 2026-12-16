@@ -212,6 +212,8 @@ enum ComposerCmd {
     /// Show the packages the dependencies suggest, as `composer suggests` does.
     #[command(visible_alias = "suggest")]
     Suggests(crate::composer_suggests::SuggestsArgs),
+    /// Show the funding links of the dependencies, as `composer fund` does.
+    Fund(crate::composer_fund::FundArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -373,6 +375,7 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::Licenses(l) => crate::composer_licenses::run(&l, &globals),
         ComposerCmd::CheckPlatformReqs(c) => crate::composer_check_platform_reqs::run(&c, &globals),
         ComposerCmd::Suggests(s) => crate::composer_suggests::run(&s, &globals),
+        ComposerCmd::Fund(f) => crate::composer_fund::run(&f, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);

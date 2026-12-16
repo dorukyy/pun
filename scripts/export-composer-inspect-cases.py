@@ -135,6 +135,10 @@ CASES = [
     ('suggests-missing', PINNED, ['suggests', 'acme/nope', 'acme/other'], {}),
     ('suggests-no-lock', PINNED, ['suggests', '--all'], {'lock_removed': True}),
     # fund
+    ('fund-json', PINNED, ['fund', '--format=json'], {}),
+    ('fund-json-no-vendor', PINNED, ['fund', '--format=json'], {'installed': False}),
+    ('fund-text', PINNED, ['fund'], {}),
+    ('fund-bad-format', PINNED, ['fund', '--format=xml'], {}),
     # show
     # outdated
     # depends and prohibits

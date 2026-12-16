@@ -960,6 +960,41 @@ impl Repository for ComposerRepository<'_> {
         Ok(Found { names, packages })
     }
 
+    /// The default branches of `names`, from each name's `~dev` file, in one wave: a repository with a
+    /// `metadata-url` lists the branches there, and a default branch is a branch.
+    fn default_branches(&mut self, names: &[String]) -> Result<Vec<Map<String, Value>>> {
+        let wanted: Vec<(String, &String)> = (names.iter())
+            .filter(|n| !is_platform(n) && *n != "__root__")
+            .map(|n| (format!("{n}~dev"), n))
+            .collect();
+        if wanted.is_empty() {
+            return Ok(vec![]);
+        }
+        self.root()?;
+        let files: Vec<&String> = (wanted.iter().map(|w| &w.0))
+            .filter(|f| !self.files.contains_key(*f))
+            .collect();
+        let jobs = self.jobs(&files, true);
+        self.run(jobs)?;
+        let mut out = vec![];
+        for (file, name) in &wanted {
+            let Some(Some(data)) = self.files.get(file) else {
+                continue;
+            };
+            let versions = (data.parsed.packages.as_ref()).and_then(|p| p.get(*name));
+            for v in versions.into_iter().flatten() {
+                let fields = data.fields(v)?;
+                let default =
+                    |(k, val): &(&str, &str)| *k == "default-branch" && val.trim() == "true";
+                if fields.iter().any(default) {
+                    let keys: Vec<&str> = fields.iter().map(|f| f.0).collect();
+                    out.push(materialize(&fields, &keys)?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The files `load` reads for `names`, as it names them, go out with its next wave.
     fn prefetch(&mut self, names: &[String], stabilities: &Stabilities) {
         for name in names {
