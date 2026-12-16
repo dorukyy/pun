@@ -18,6 +18,7 @@ pub mod plugin_host;
 pub mod plugins;
 pub mod resolver;
 pub mod scripts;
+pub mod status;
 pub mod store;
 pub mod validate;
 pub mod verify;

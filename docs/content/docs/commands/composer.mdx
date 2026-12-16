@@ -3,7 +3,7 @@ title: pun composer
 description: Run other Composer commands.
 ---
 
-Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate`, `config` and `audit`.
+Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit` and `status`.
 
 ## Usage
 
@@ -28,6 +28,7 @@ pun composer config --global github-oauth.github.com <token>
 pun composer config --list --source
 pun composer audit
 pun composer audit --locked --no-dev --format=json
+pun composer status -v
 ```
 
 ## Options
@@ -115,6 +116,13 @@ For `audit`:
 | `--ignore-unreachable` | Report a repository that can't be reached instead of failing. |
 | `-D`, `--direct` | Audit only the packages the root requires directly. |
 
+For `status`:
+
+| Option | Description |
+| --- | --- |
+| `-v` | List what changed in each package: the files, git's status, the unpushed commits, the versions. |
+| `--no-plugins`, `--no-scripts` | Skip the plugins, or the `pre-status-cmd` and `post-status-cmd` scripts. |
+
 For every command, before or after its name:
 
 | Option | Description |
@@ -174,9 +182,15 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 - Ignores advisories as `config.audit` (`ignore`, `ignore-severity`, `ignore-abandoned`, `ignore-unreachable`) or `config.policy` says.
 - `pun update`, `pun require` and `pun remove` audit the new lock afterwards (as `summary`, or `--audit-format`), unless `--no-audit` or `COMPOSER_NO_AUDIT=1`. `pun install --audit` audits the installed packages and exits 5 when the audit fails.
 
+`status`:
+
+- Compares each package installed from a dist archive with the archive's files: from Pun's store when its entry is intact, else from the archive in Composer's cache (downloaded when missing). A path package is compared with its source directory, and a package that is a symbolic link counts as changed, as in Composer.
+- Like Composer, ignores empty files.
+- Asks git about a package installed from a git source: uncommitted changes to tracked files, commits on no remote branch (after `git fetch --all`), and a checkout moved from the locked reference.
+
 ## Limitations
 
-- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec`, `validate`, `config` and `audit` exist. Any other command exits 2.
+- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit` and `status` exist. Any other command exits 2.
 - `exec` doesn't take Composer's `--help`, `--version` or `--profile` after the binary: put them before `exec`, or after `--` for the binary.
 - `run-script` without a script name outside a terminal exits 2.
 - `validate` reads `time` in the forms Composer documents (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`) and ISO 8601's, and reports no error for any other value or for an impossible date in those forms (`2020-13-01`). Composer reports a value PHP's `DateTime` can't parse.
@@ -184,6 +198,7 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 - `validate` sends no `command` event to Composer plugins, so a plugin can't change its exit code.
 - Where Composer itself crashes on a value of the wrong type (a number as a constraint, a list mixing licenses and numbers), `validate` reports what Composer reports without the crash.
 - `audit` doesn't report the cooldown policy's packages.
+- `status` reads only git checkouts among source installs; Composer also reads Mercurial, Fossil and Subversion ones.
 - `config` doesn't open an editor (`--editor`) and exits 2.
 - `config` doesn't check the file it wrote against Composer's schema, as Composer does (which puts the old file back when it doesn't hold); for a value that isn't JSON, it gives only the first line of Composer's message.
 
@@ -195,4 +210,5 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 | 1 | `audit` found an advisory not ignored, an abandoned package under `--abandoned=fail`, or a package on a failing policy list; or no packages are installed while composer.json requires some. Written, but a package is missing from `vendor/`, or `--strict-psr` found a violation; or `validate --strict` found warnings. |
 | 2 | Unknown command or script; `--strict-ambiguous` found an ambiguous class or path; `validate` found errors (publish and lock errors included, unless left out by an option); or another error. |
 | 3 | `validate`: the `composer.json` is missing or unreadable. |
+| 1, 2, 4 and their sums | `status`: 1 for local changes, plus 2 for unpushed changes, plus 4 for version variations, as in Composer. |
 | other | `run-script` and `exec`: the failed script's or binary's exit code, as in Composer. |

@@ -208,6 +208,8 @@ enum ComposerCmd {
     /// Check the installed packages for security advisories, abandoned packages and policy matches, as
     /// `composer audit` does.
     Audit(crate::composer_audit::AuditArgs),
+    /// List the installed packages changed locally, as `composer status` does.
+    Status(crate::composer_status::StatusArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -367,6 +369,7 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::Validate(v) => crate::validate::run(&v, &globals),
         ComposerCmd::Config(c) => crate::composer_config::run_config(&c, &globals),
         ComposerCmd::Audit(a) => crate::composer_audit::run(&a, &globals),
+        ComposerCmd::Status(s) => crate::composer_status::run(&s, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);

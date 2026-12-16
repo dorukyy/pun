@@ -153,6 +153,12 @@ impl Store {
         Some(sha256(id.as_bytes()))
     }
 
+    /// The directory of the store under Pun's `cache` that holds the entry `key`, when there is one.
+    pub fn entry(cache: &Path, key: &str) -> Option<PathBuf> {
+        let entry = cache.join("store").join("v1").join(&key[..2]).join(key);
+        entry.is_dir().then_some(entry)
+    }
+
     /// Whether the store holds an entry for `key` (it may still turn out stale when it is linked).
     pub fn has(&self, key: &str) -> bool {
         self.root.join(&key[..2]).join(key).is_dir()

@@ -426,14 +426,16 @@ fn scripts_named_after_composer_commands() {
     );
     assert_eq!(composer(&dir, &["st"]), ok("ST\n", ""));
     assert_eq!(composer(&dir, &["bar"]), ok("FOO\n", ""));
-    for name in ["info", "status"] {
-        let (code, out, err) = composer(&dir, &[name]);
-        assert_eq!((code, out.as_str()), (Some(2), ""), "{name}: {err}");
-        assert!(
-            err.contains(&format!("`pun composer {name}` is not built yet")),
-            "{name}: {err}"
-        );
-    }
+    // `status` is built: the command runs, not the script its alias names.
+    let (code, out, err) = composer(&dir, &["status"]);
+    assert_eq!((code, out.as_str()), (Some(0), ""), "{err}");
+    assert!(err.contains("No local changes"), "{err}");
+    let (code, out, err) = composer(&dir, &["info"]);
+    assert_eq!((code, out.as_str()), (Some(2), ""), "{err}");
+    assert!(
+        err.contains("`pun composer info` is not built yet"),
+        "{err}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
