@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod autoload;
 pub mod bins;
 pub mod classmap;

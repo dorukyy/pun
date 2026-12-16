@@ -495,6 +495,41 @@ impl Fetcher {
         }
     }
 
+    /// POSTs `body` (of `content_type`) to `url`, as Composer's security-advisories and filter APIs are asked; any
+    /// answer but a 2xx is an error, and a 429 or 5xx is tried again twice.
+    pub fn post(&self, url: &str, content_type: &str, body: &[u8]) -> Result<Vec<u8>> {
+        let mut attempt = 0;
+        loop {
+            let mut req = self.agent.post(url).header("Content-Type", content_type);
+            if let Some(h) = self.auth.header(url) {
+                req = req.header("Authorization", h);
+            }
+            let error = match req.send(body) {
+                Ok(mut res) if res.status().is_success() => {
+                    let mut out = vec![];
+                    (res.body_mut().with_config().limit(256 << 20))
+                        .reader()
+                        .read_to_end(&mut out)?;
+                    return Ok(out);
+                }
+                Ok(res) => {
+                    let status = res.status().as_u16();
+                    let error = Error::msg(format!("HTTP {status} from {}", redact(url)));
+                    if !(status == 429 || status >= 500) {
+                        return Err(error);
+                    }
+                    error
+                }
+                Err(e) => Error::msg(format!("posting to {}: {e}", redact(url))),
+            };
+            attempt += 1;
+            if attempt == 3 {
+                return Err(error);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500 << (attempt - 1)));
+        }
+    }
+
     pub(crate) fn get(&self, url: &str) -> Result<Vec<u8>> {
         let mut attempt = 0;
         loop {
