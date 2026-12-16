@@ -214,6 +214,11 @@ enum ComposerCmd {
     Suggests(crate::composer_suggests::SuggestsArgs),
     /// Show the funding links of the dependencies, as `composer fund` does.
     Fund(crate::composer_fund::FundArgs),
+    /// Show the installed, locked or platform packages, or one package, as `composer show` does.
+    #[command(visible_alias = "info")]
+    Show(crate::composer_show::ShowArgs),
+    /// Show the packages that have newer versions, as `composer outdated` does.
+    Outdated(crate::composer_show::OutdatedArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -376,6 +381,8 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::CheckPlatformReqs(c) => crate::composer_check_platform_reqs::run(&c, &globals),
         ComposerCmd::Suggests(s) => crate::composer_suggests::run(&s, &globals),
         ComposerCmd::Fund(f) => crate::composer_fund::run(&f, &globals),
+        ComposerCmd::Show(s) => crate::composer_show::run(&s, &globals),
+        ComposerCmd::Outdated(o) => crate::composer_show::outdated(o, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);
