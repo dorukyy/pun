@@ -219,6 +219,12 @@ enum ComposerCmd {
     Show(crate::composer_show::ShowArgs),
     /// Show the packages that have newer versions, as `composer outdated` does.
     Outdated(crate::composer_show::OutdatedArgs),
+    /// Show which packages require a package, as `composer depends` does.
+    #[command(visible_alias = "why")]
+    Depends(crate::composer_depends::DependsArgs),
+    /// Show which packages keep a version of a package out, as `composer prohibits` does.
+    #[command(visible_alias = "why-not")]
+    Prohibits(crate::composer_depends::ProhibitsArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -383,6 +389,8 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::Fund(f) => crate::composer_fund::run(&f, &globals),
         ComposerCmd::Show(s) => crate::composer_show::run(&s, &globals),
         ComposerCmd::Outdated(o) => crate::composer_show::outdated(o, &globals),
+        ComposerCmd::Depends(d) => crate::composer_depends::depends(&d, &globals),
+        ComposerCmd::Prohibits(p) => crate::composer_depends::prohibits(&p, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);

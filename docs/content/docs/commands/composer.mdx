@@ -3,7 +3,7 @@ title: pun composer
 description: Run other Composer commands.
 ---
 
-Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate` and `config`.
+Run Composer commands that have no `pun` command of their own: `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `licenses`, `check-platform-reqs`, `suggests`, `fund`, `show`, `outdated`, `depends` and `prohibits`.
 
 ## Usage
 
@@ -26,6 +26,15 @@ pun composer config process-timeout 600
 pun composer config --no-plugins allow-plugins.pestphp/pest-plugin true
 pun composer config --global github-oauth.github.com <token>
 pun composer config --list --source
+pun composer licenses --format=summary
+pun composer check-platform-reqs --no-dev
+pun composer suggests --all
+pun composer fund --format=json
+pun composer show laravel/framework
+pun composer show --tree
+pun composer outdated --direct --strict
+pun composer why psr/log
+pun composer why-not laravel/framework 12.0
 ```
 
 ## Options
@@ -101,6 +110,74 @@ For `config`:
 | `--append` | Add a repository last, not first. |
 | `--no-plugins` | Taken, as in Composer. This command runs no plugins. |
 
+For `licenses`:
+
+| Option | Description |
+| --- | --- |
+| `-f`, `--format=<format>` | `text` (default), `json` (Composer's fields: `name`, `version`, `license`, `dependencies`) or `summary` (the number of dependencies under each license). |
+| `--no-dev` | Leave out the `require-dev` packages. |
+| `--locked` | Read `composer.lock` instead of the installed packages. |
+
+For `check-platform-reqs`:
+
+| Option | Description |
+| --- | --- |
+| `--no-dev` | Leave out the requirements of the `require-dev` packages and the root's `require-dev`. |
+| `--lock` | Check the packages of `composer.lock`, not the installed ones. |
+| `-f`, `--format=<format>` | `text` (default) or `json` (Composer's fields: `name`, `version`, `status`, `failed_requirement`, `provider`). |
+
+For `suggests` (alias `suggest`):
+
+| Option | Description |
+| --- | --- |
+| `[packages]...` | Only the suggestions of these packages. |
+| `--by-package` | Group by suggesting package (the default). |
+| `--by-suggestion` | Group by suggested package. With `--by-package`, both. |
+| `-a`, `--all` | Include the suggestions of transitive dependencies. |
+| `--list` | List the suggested packages' names only. |
+| `--no-dev` | Leave out the suggestions of `require-dev` packages. |
+
+For `fund`:
+
+| Option | Description |
+| --- | --- |
+| `-f`, `--format=<format>` | `text` (default) or `json` (each vendor, each link, and its packages). |
+
+For `show` (alias `info`):
+
+| Option | Description |
+| --- | --- |
+| `[package] [version]` | Show one package, at a version or constraint; a name with `*` filters the list instead. |
+| `--locked` | List the packages of `composer.lock`. |
+| `-i`, `--installed` | List the installed packages (the default). |
+| `-p`, `--platform` | List the platform packages. |
+| `-s`, `--self` | Show the root package. |
+| `-N`, `--name-only` | List the names only. |
+| `-P`, `--path` | Show each package's path. |
+| `-t`, `--tree` | Show the dependencies as a tree. |
+| `-D`, `--direct` | Only the packages the root requires. |
+| `-l`, `--latest` | Show the latest version of each package. |
+| `-o`, `--outdated` | Like `--latest`, but only the packages that have a newer version or are abandoned. |
+| `-M`, `--major-only`, `-m`, `--minor-only`, `--patch-only` | With `--latest`: only a newer major, minor or patch version. |
+| `-A`, `--sort-by-age` | With `--latest`: sort the oldest release first. |
+| `--ignore=<package>` | With `--outdated`: leave out this package (`*` wildcards allowed); repeatable. |
+| `--ignore-platform-req=<req>`, `--ignore-platform-reqs` | With `--latest`: take a newer version whose platform requirements this PHP doesn't meet. |
+| `--strict` | Exit 1 when a package is outdated. |
+| `--no-dev` | Leave out the `require-dev` packages. |
+| `-f`, `--format=<format>` | `text` (default) or `json` (Composer's fields). |
+
+For `outdated`: `show --latest --outdated`, with `-a`, `--all` (every installed package with its latest version), `-p` for `--patch-only`, and `show`'s `--locked`, `-D`, `--strict`, `-M`, `-m`, `-A`, `--ignore`, `--no-dev`, `--ignore-platform-req(s)` and `-f`.
+
+For `depends` (alias `why`) and `prohibits` (alias `why-not`):
+
+| Option | Description |
+| --- | --- |
+| `<package>` | The package to inspect. |
+| `<version>` | `prohibits` only: the version or constraint you expected to be installed. |
+| `-r`, `--recursive` | Follow the dependents up to the root. |
+| `-t`, `--tree` | Show them as a tree (implies `--recursive`). |
+| `--locked` | Read `composer.lock` instead of the installed packages. |
+
 For every command, before or after its name:
 
 | Option | Description |
@@ -152,9 +229,21 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 - Writes config settings (each with Composer's check of its value), root properties (`name`, `description`, `minimum-stability`, `keywords`, `license`, …), `extra.*`, `suggest.*`, `scripts.*`, repositories, policies and credentials (`github-oauth`, `gitlab-token`, `http-basic`, `bearer`, …, into `auth.json`, readable by its owner only).
 - Edits the file as Composer's `JsonManipulator` does, keeping its indentation and layout, byte for byte; where it can't, it rewrites the file as Composer does.
 
+`licenses`, `check-platform-reqs`, `suggests`, `fund`, `show`, `outdated`, `depends` and `prohibits`:
+
+- Give the same result as Composer 2.11.2: the same packages, versions, licenses, platform verdicts, suggestions, funding links, latest versions and reasons, and the same exit codes. The output, text and `--format=json` alike, is Pun's own; the JSON keeps Composer's field names.
+- Read the installed packages from `vendor/composer/installed.json` (a package whose directory is gone doesn't count, as in Composer), or `composer.lock` under `--locked` (`--lock` for `check-platform-reqs`). `check-platform-reqs` reads the lock when nothing is installed.
+- `check-platform-reqs` checks against the PHP that `pun install` reads (`PHP_BINARY`, else `php` on the `PATH`) and ignores `config.platform`, as Composer does. A requirement the root or a package provides counts as met by it.
+- `fund`, `show --latest`, `outdated` and `prohibits` (for a version the project doesn't have) ask the project's repositories for the packages they need only, all in one batch, through Composer's cache.
+- `show --latest` picks the newest version at the root's `minimum-stability` and stability flags (the installed version's stability under `prefer-stable`), skipping a version whose platform requirements this PHP doesn't meet.
+
 ## Limitations
 
-- Besides `install`, `update`, `require` and `remove`, only `dump-autoload`, `run-script`, `exec`, `validate` and `config` exist. Any other command exits 2.
+- Besides `install`, `update`, `require` and `remove`, only the commands on this page exist. Any other command exits 2.
+- `show --all` and `show --available`, which list every package of the repositories, are not built and exit 2.
+- `show` and `outdated` take `--cooldown-period` but apply no cooldown to the latest versions, and show no `cooldown` status.
+- `show <package>` shows a license by its SPDX identifier, without the license's name and link.
+- These commands send no `command` event to Composer plugins.
 - `exec` doesn't take Composer's `--help`, `--version` or `--profile` after the binary: put them before `exec`, or after `--` for the binary.
 - `run-script` without a script name outside a terminal exits 2.
 - `validate` reads `time` in the forms Composer documents (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`) and ISO 8601's, and reports no error for any other value or for an impossible date in those forms (`2020-13-01`). Composer reports a value PHP's `DateTime` can't parse.
@@ -168,8 +257,8 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Written, valid (warnings allowed), the setting shown or written, or the script or binary succeeded. |
-| 1 | Written, but a package is missing from `vendor/`, or `--strict-psr` found a violation; or `validate --strict` found warnings. |
-| 2 | Unknown command or script; `--strict-ambiguous` found an ambiguous class or path; `validate` found errors (publish and lock errors included, unless left out by an option); or another error. |
+| 0 | Written, valid (warnings allowed), the setting shown or written, the script or binary succeeded, or the report was shown. |
+| 1 | Written, but a package is missing from `vendor/`, or `--strict-psr` found a violation; `validate --strict` found warnings; `check-platform-reqs` found a requirement the platform doesn't meet; `show --strict` or `outdated --strict` found an outdated package; `depends` found no dependent; `prohibits` found what keeps the version out; `suggests` was given a package that isn't installed; `fund`, `show` or `outdated` was given an unknown `--format`, or `show` options that don't go together; `depends` found nothing installed. |
+| 2 | Unknown command or script; `check-platform-reqs` found a requirement missing from the platform; `--strict-ambiguous` found an ambiguous class or path; `validate` found errors (publish and lock errors included, unless left out by an option); or another error. |
 | 3 | `validate`: the `composer.json` is missing or unreadable. |
 | other | `run-script` and `exec`: the failed script's or binary's exit code, as in Composer. |
