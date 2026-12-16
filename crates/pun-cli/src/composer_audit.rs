@@ -4,12 +4,12 @@
 
 use crate::Exit;
 use crate::composer::{Globals, color};
-use crate::install::{Project, fetcher, project};
+use crate::install::{InstallArgs, Project, fetcher, project};
 use crate::render::{Look, Role, plural};
 use anyhow::{Result, bail};
 use pun_packages::audit::{Audited, Mode, Policy, Report, audit, names, repositories, required};
 use pun_packages::composer_config::Config;
-use pun_packages::lock::LockedPackage;
+use pun_packages::lock::{Lock, LockedPackage};
 use pun_packages::manifest_edit::Php;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -88,6 +88,55 @@ pub(crate) fn run_audit(
     let report = audit(&fetcher, &repos, policy, &audited)?;
     print(&report, format, warning_only);
     Ok(report.failed)
+}
+
+/// The audit `Installer::run` ends with, when `a.audit` asks for it: of the lock's packages after `--no-install`
+/// (`locked` says whether with the dev ones; `label` names them as Composer does), else of the installed ones (in a
+/// dry run, the ones installed before it). A repository that can't be reached is reported and the run
+/// goes on; a failed audit exits 5 under `install --audit` only.
+pub(crate) fn after_install(
+    project: &Project,
+    lock: &Lock,
+    a: &InstallArgs,
+    locked: Option<bool>,
+    label: &str,
+) -> Result<Exit> {
+    if !a.audit {
+        return Ok(Exit::Success);
+    }
+    let installed;
+    let (packages, target): (Vec<&LockedPackage>, &str) = match locked {
+        Some(true) => (lock.all().collect(), label),
+        Some(false) => (lock.packages.iter().collect(), label),
+        None => {
+            let vendor =
+                pun_packages::install::dirs(&project.root.to_string_lossy(), &project.manifest)
+                    .vendor;
+            installed = pun_packages::installed::read_installed(std::path::Path::new(&vendor))?;
+            (
+                present(&installed, std::path::Path::new(&vendor)),
+                "installed",
+            )
+        }
+    };
+    if packages.is_empty() {
+        eprintln!("No {target} packages - skipping audit.");
+        return Ok(Exit::Success);
+    }
+    let policy = audit_policy(project)?;
+    let format = a.audit_format.as_deref().unwrap_or("summary");
+    match run_audit(project, &policy, &packages, format, true) {
+        Ok(true) if a.error_on_audit => Ok(Exit::AuditFailed),
+        Ok(_) => Ok(Exit::Success),
+        Err(e) => {
+            let look = Look::stderr(color());
+            eprintln!(
+                " {} Failed to audit {target} packages: {e:#}",
+                look.paint(Role::Error, look.glyph("✖", "x"))
+            );
+            Ok(Exit::Success)
+        }
+    }
 }
 
 /// `pun composer audit`.

@@ -79,9 +79,16 @@ pub(crate) struct InstallArgs {
     /// Accepted as Composer takes it: Pun shows no progress bars.
     #[arg(long)]
     pub(crate) no_progress: bool,
-    /// The format of Composer's audit report (`table`, `plain`, `json` or `summary`); Pun runs no audit.
-    #[arg(long, value_name = "FORMAT", value_parser = ["table", "plain", "json", "summary"])]
+    /// The format of the audit report after the run: `table`, `plain`, `json` or `summary` (the default).
+    #[arg(long, value_name = "FORMAT", value_parser = crate::composer_audit::FORMATS)]
     pub(crate) audit_format: Option<String>,
+    /// Audit the packages after the run: `install --audit`, and `update`, `require` and `remove` unless
+    /// `--no-audit`.
+    #[arg(skip)]
+    pub(crate) audit: bool,
+    /// Exit 5 when that audit fails (`install --audit`).
+    #[arg(skip)]
+    pub(crate) error_on_audit: bool,
     #[command(flatten)]
     pub(crate) common: crate::composer::Common,
     /// `install --dry-run`: report the operations, run no scripts and change nothing.
@@ -117,7 +124,7 @@ pub(crate) struct InstallCmd {
     /// Composer refuses it on install: `pun update --no-install` writes the lock alone.
     #[arg(long, hide = true)]
     no_install: bool,
-    /// Exit 5 when the installed packages have security advisories: not built yet, so it is an error.
+    /// Audit the installed packages afterwards, and exit 5 when the audit fails.
     #[arg(long)]
     audit: bool,
     #[command(flatten)]
@@ -466,12 +473,11 @@ pub(crate) fn run(c: InstallCmd) -> Result<Exit> {
             "Invalid option \"--no-install\". Use \"pun update --no-install\" instead if you are trying to update the composer.lock file."
         );
     }
-    if c.audit {
-        bail!("--audit is not built yet: Pun has no security audit of the installed packages");
-    }
     let mut a = InstallArgs {
         dry_run: c.dry_run,
         download_only: c.download_only,
+        audit: c.audit,
+        error_on_audit: c.audit,
         ..c.install
     };
     a.apply_env(&|k| std::env::var(k).ok());
@@ -486,7 +492,14 @@ pub(crate) fn run(c: InstallCmd) -> Result<Exit> {
         return crate::update::update_and_install(&mut project, &plan, &a, started);
     }
     let lock = project.lock.take().expect("a lock");
-    install_locked(&project, &lock, &a, started, false)
+    match install_locked(&project, &lock, &a, started, false)? {
+        // A dry run audits what it would install: the lock's packages.
+        // A dry run installs nothing: the audit reads what is installed already, as Composer's.
+        Exit::Success => {
+            crate::composer_audit::after_install(&project, &lock, &a, None, "installed")
+        }
+        other => Ok(other),
+    }
 }
 
 /// `--link-mode`, else `PUN_LINK_MODE`, else hardlink.

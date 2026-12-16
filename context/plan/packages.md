@@ -138,9 +138,10 @@ teammates run, and it needs no resolver.
 10. **The long tail of `pun composer`:** `show`, `outdated`, `why`, `why-not`, `audit`, `licenses`, `check-platform-reqs`,
     `config`, `init`, `create-project`, `global`, `status`, `reinstall`, `bump`, in that order, each with its machine
     format matched. Built: `config`, matching Composer 2.11.2 on the cases of
-    `crates/pun-cli/tests/fixtures/config.json`. Built: `audit`, with Composer 2.11.2's result and exit codes on the
-    cases of `crates/pun-cli/tests/fixtures/audit.json` (`scripts/export-audit-cases.py`); its report is Pun's own,
-    and the cooldown policy is not reported yet. The rest is not built.
+    `crates/pun-cli/tests/fixtures/config.json`. Built: `audit` (and the audit after `install --audit`, `update`,
+    `require` and `remove`), with Composer 2.11.2's result and exit codes on the cases of
+    `crates/pun-cli/tests/fixtures/audit.json` (`scripts/export-audit-cases.py`); its report is Pun's own, and the
+    cooldown policy is not reported yet. The rest is not built.
 11. **Docs.** A docs section for the package manager (commands, compatibility, plugins, what is not supported).
     *Today:* command pages under docs/content/docs/commands/ and a workspaces guide exist. No benchmark figures are
     published (PLAN.md §2, 2026-11-23).

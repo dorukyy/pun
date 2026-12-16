@@ -407,6 +407,8 @@ pub(crate) enum Exit {
     Unreadable = 3,
     /// The lock doesn't meet composer.json's requirements (Composer's `Installer::ERROR_LOCK_FILE_INVALID`).
     LockInvalid = 4,
+    /// `install --audit` and the audit failed (Composer's `Installer::ERROR_AUDIT_FAILED`).
+    AuditFailed = 5,
     /// `--strict-psr-autoloader` and the autoloader has PSR violations (Composer's
     /// `Installer::ERROR_PSR_AUTOLOAD_VIOLATION`).
     PsrViolation = 6,

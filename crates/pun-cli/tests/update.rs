@@ -342,7 +342,8 @@ fn update_flags_match_composer() {
             "Lock changes:\n ^ acme/b 1.0.0 -> 1.1.0\n ^ acme/d 1.0.0 -> 1.1.0\n",
         ),
     ] {
-        let (out, err, code) = pun(&d, &[&["update"], args].concat());
+        // The audit that ends an update is `tests/audit.rs`'s.
+        let (out, err, code) = pun(&d, &[&["update", "--no-audit"], args].concat());
         assert_eq!((err.as_str(), code), (changes, Some(0)), "{args:?} {out}");
     }
     assert_eq!(
@@ -519,7 +520,10 @@ fn update_reads_the_global_config_as_composer() {
         assert_eq!(
             (err.as_str(), code),
             (
-                format!("Lock changes:\n + acme/c {want}\n").as_str(),
+                format!(
+                    "Lock changes:\n + acme/c {want}\nNo installed packages - skipping audit.\n"
+                )
+                .as_str(),
                 Some(0)
             ),
             "{config}"
@@ -839,7 +843,10 @@ fn workspaces_follow_the_guide() {
         let (_, err, code) = common::pty::pun_with(&bare, &["update", "--dry-run"], &env);
         assert_eq!(
             (err.as_str(), code),
-            ("Lock changes:\n + acme/one 1.0.0\n", Some(0)),
+            (
+                "Lock changes:\n + acme/one 1.0.0\nNo installed packages - skipping audit.\n",
+                Some(0)
+            ),
             "{root:?}"
         );
     }
@@ -858,7 +865,10 @@ fn workspaces_follow_the_guide() {
         let (_, err, code) = pun(&plain, &["update", "--dry-run"]);
         assert_eq!(
             (err.as_str(), code),
-            ("Nothing to change: the lock is up to date\n", Some(0)),
+            (
+                "Nothing to change: the lock is up to date\nNo installed packages - skipping audit.\n",
+                Some(0)
+            ),
             "{config}"
         );
     }

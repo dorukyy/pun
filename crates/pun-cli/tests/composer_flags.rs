@@ -90,7 +90,7 @@ fn global_options_and_aliases() {
         .unwrap()
     );
 
-    // `InstallCommand::execute` refuses these; --audit is not built.
+    // `InstallCommand::execute` refuses these.
     for (args, message) in [
         (
             &["install", "acme/x"][..],
@@ -100,7 +100,6 @@ fn global_options_and_aliases() {
             &["install", "--no-install"],
             "Use \"pun update --no-install\"",
         ),
-        (&["install", "--audit", "-q"], "--audit is not built yet"),
         (
             &["install", "--prefer-source", "--prefer-install=dist"],
             "cannot be used with",

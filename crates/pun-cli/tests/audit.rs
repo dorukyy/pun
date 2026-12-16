@@ -186,3 +186,103 @@ fn audit_matches_composer() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// The audit that ends `update` and `install --audit`, against what Composer 2.11.2 does on the fixture's project
+/// (recorded by hand with `composer ... --no-plugins --no-scripts --no-blocking`): `update --no-install` audits the
+/// new lock and only reports (exit 0), `--no-audit` and `COMPOSER_NO_AUDIT=1` skip it; `install` audits only with
+/// `--audit`, the installed packages (in a dry run too), and exits 5 when the audit fails.
+#[test]
+fn install_and_update_audit_as_composer() {
+    let fixture: Value = serde_json::from_str(CASES).unwrap();
+    let port = serve(
+        fixture["files"].as_object().unwrap().clone(),
+        fixture["advisories"].as_object().unwrap().clone(),
+    );
+    let case = &fixture["cases"].as_array().unwrap()[0];
+    let manifest = case["files"]["composer.json"]
+        .to_string()
+        .replace("{port}", &port.to_string());
+    let dir = scratch("audit", "wiring");
+    std::fs::write(dir.join("composer.json"), manifest).unwrap();
+    let pun = |args: &[&str], env: &[(&str, &str)]| {
+        let out = common::clean_env(&mut Command::new(PUN), &["PATH"])
+            .args(args)
+            .args([
+                "--no-plugins",
+                "--no-scripts",
+                "--no-blocking",
+                "--audit-format=json",
+            ])
+            .current_dir(&dir)
+            .env("PUN_AGENT", "0")
+            .env("HOME", &dir)
+            .env("COMPOSER_HOME", dir.join(".home"))
+            .env("COMPOSER_CACHE_DIR", dir.join(".cache"))
+            .env("PUN_CACHE_DIR", dir.join(".pun"))
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let report = stdout.find('{').map(|at| {
+            summarize(&serde_json::from_str(&stdout[at..]).unwrap())["advisories"].clone()
+        });
+        (out.status.code(), report)
+    };
+    let found = json!({
+        "acme/log": ["PKSA-bbbb-0001"],
+        "acme/test": ["PKSA-cccc-0001"],
+        "acme/web": ["PKSA-aaaa-0001", "PKSA-aaaa-0002"],
+    });
+    let no_audit = [("COMPOSER_NO_AUDIT", "1")];
+    assert_eq!(
+        pun(&["update", "--no-install"], &[]),
+        (Some(0), Some(found.clone()))
+    );
+    assert_eq!(
+        pun(&["update", "--no-install", "--no-audit"], &[]),
+        (Some(0), None)
+    );
+    assert_eq!(pun(&["update", "--no-install"], &no_audit), (Some(0), None));
+    // Nothing is installed yet: a dry run has nothing to audit.
+    assert_eq!(
+        pun(&["install", "--dry-run", "--audit"], &[]),
+        (Some(0), None)
+    );
+
+    // vendor/ as the lock has it, so the install changes nothing and needs no download.
+    let lock: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("composer.lock")).unwrap()).unwrap();
+    let mut packages = vec![];
+    for key in ["packages", "packages-dev"] {
+        for p in lock[key].as_array().unwrap() {
+            let mut p = p.clone();
+            let name = p["name"].as_str().unwrap().to_string();
+            std::fs::create_dir_all(dir.join("vendor").join(&name)).unwrap();
+            p["install-path"] = json!(format!("../{name}"));
+            packages.push(p);
+        }
+    }
+    let dev: Vec<&Value> = (lock["packages-dev"].as_array().unwrap().iter())
+        .map(|p| &p["name"])
+        .collect();
+    std::fs::create_dir_all(dir.join("vendor/composer")).unwrap();
+    std::fs::write(
+        dir.join("vendor/composer/installed.json"),
+        json!({"packages": packages, "dev": true, "dev-package-names": dev}).to_string(),
+    )
+    .unwrap();
+    let options = ["--no-autoloader"];
+    assert_eq!(
+        pun(&[&["install", "--audit"][..], &options].concat(), &[]),
+        (Some(5), Some(found.clone()))
+    );
+    assert_eq!(
+        pun(&[&["install"][..], &options].concat(), &[]),
+        (Some(0), None)
+    );
+    assert_eq!(
+        pun(&["install", "--dry-run", "--audit"], &[]),
+        (Some(5), Some(found))
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
