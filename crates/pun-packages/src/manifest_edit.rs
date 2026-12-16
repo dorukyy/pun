@@ -1343,15 +1343,25 @@ impl BumpScope {
     }
 }
 
+/// A requirement `bump` raised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bumped {
+    pub section: &'static str,
+    pub name: String,
+    pub before: String,
+    pub after: String,
+}
+
 /// `BumpCommand::doBump`: composer.json's `text` with each requirement in `scope` raised to the locked version of
-/// its package (`lock`, dev packages included), for the packages `filter` names (all when empty); and how many
-/// constraints changed. Platform requirements, and packages the lock doesn't hold by name, are left alone.
+/// its package (`lock`, dev packages included), for the packages `filter` names (all when empty); and each
+/// constraint that changed: its section, the package as composer.json names it, the constraint before and after.
+/// Platform requirements, and packages the lock doesn't hold by name, are left alone.
 pub fn bump(
     text: &str,
     lock: &crate::lock::Lock,
     scope: BumpScope,
     filter: &[String],
-) -> Result<(String, usize)> {
+) -> Result<(String, Vec<Bumped>)> {
     let manifest = parse_json(text)?;
     let filter: Vec<String> = (filter.iter())
         .map(|f| {
@@ -1385,15 +1395,20 @@ pub fn bump(
             };
             let bumped = bump_requirement(constraint, &package.0)?;
             if bumped != constraint {
-                updates.push((*section, name.clone(), bumped));
+                updates.push(Bumped {
+                    section,
+                    name: name.clone(),
+                    before: constraint.to_string(),
+                    after: bumped,
+                });
             }
         }
     }
     let mut out = text.to_string();
-    for (section, name, constraint) in &updates {
-        out = json_set(&out, section, "", name, constraint, false)?;
+    for u in &updates {
+        out = json_set(&out, u.section, "", &u.name, &u.after, false)?;
     }
-    Ok((out, updates.len()))
+    Ok((out, updates))
 }
 
 #[cfg(test)]
@@ -1484,7 +1499,7 @@ mod tests {
         .unwrap();
         let text = "{\n    \"require\": {\n        \"php\": \">=8.0\",\n        \"a/a\": \"^1.0\",\n        \"b/b\": \"^2.0\",\n        \"c/c\": \"^1.0\"\n    },\n    \"require-dev\": {\n        \"d/d\": \"^3.0\"\n    }\n}\n";
         let (all, n) = bump(text, &lock, BumpScope::All, &[]).unwrap();
-        assert_eq!(n, 3);
+        assert_eq!(n.len(), 3);
         assert_eq!(
             all,
             text.replace("^1.0\",\n        \"b", "^1.2.3\",\n        \"b")
@@ -1492,9 +1507,9 @@ mod tests {
                 .replace("^3.0", "^3.1")
         );
         let (dev, n) = bump(text, &lock, BumpScope::DevOnly, &[]).unwrap();
-        assert_eq!((dev, n), (text.replace("^3.0", "^3.1"), 1));
+        assert_eq!((dev, n.len()), (text.replace("^3.0", "^3.1"), 1));
         let (named, n) = bump(text, &lock, BumpScope::NoDevOnly, &["B/B:^2.4".into()]).unwrap();
-        assert_eq!((named, n), (text.replace("^2.0", "^2.4"), 1));
+        assert_eq!((named, n.len()), (text.replace("^2.0", "^2.4"), 1));
         assert_eq!(
             [
                 None,

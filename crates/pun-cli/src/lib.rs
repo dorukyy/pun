@@ -11,6 +11,7 @@ mod baseline;
 mod cache;
 mod composer;
 mod composer_audit;
+mod composer_bump;
 mod composer_config;
 mod composer_reinstall;
 mod composer_status;

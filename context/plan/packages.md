@@ -19,7 +19,7 @@ The everyday commands are top-level, with Composer's names and flags:
 | `pun update [packages]` | `composer update` | Resolves again, writes composer.lock, installs |
 | `pun require <pkg[:constraint]>` | `composer require` | Adds to composer.json, then a partial update |
 | `pun remove <pkg>` | `composer remove` | Removes from composer.json, then a partial update |
-| `pun composer <command>` | `composer <command>` | Every other Composer command. Built: `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit`, `status`, `reinstall`. Not built: `show`, `outdated`, `why`, `why-not`, `licenses`, `check-platform-reqs`, ... |
+| `pun composer <command>` | `composer <command>` | Every other Composer command. Built: `dump-autoload`, `run-script`, `exec`, `validate`, `config`, `audit`, `status`, `reinstall`, `bump`. Not built: `show`, `outdated`, `why`, `why-not`, `licenses`, `check-platform-reqs`, ... |
 
 `pun composer install` and `pun install` are the same command. A `pun composer` command Pun has not built yet is a
 run error (exit 2) that names it; Pun does not shell out to the Composer CLI.
@@ -143,7 +143,8 @@ teammates run, and it needs no resolver.
     `crates/pun-cli/tests/fixtures/audit.json` (`scripts/export-audit-cases.py`); its report is Pun's own, and the
     cooldown policy is not reported yet. Built: `status`, on the cases of `crates/pun-cli/tests/fixtures/status.json`
     (`scripts/export-status-cases.py`). Built: `reinstall`, on the cases of
-    `crates/pun-cli/tests/fixtures/reinstall.json` (`scripts/export-reinstall-cases.py`). The rest is not built.
+    `crates/pun-cli/tests/fixtures/reinstall.json` (`scripts/export-reinstall-cases.py`). Built: `bump`, on the cases of
+    `crates/pun-cli/tests/fixtures/bump.json` (`scripts/export-bump-cases.py`). The rest is not built.
 11. **Docs.** A docs section for the package manager (commands, compatibility, plugins, what is not supported).
     *Today:* command pages under docs/content/docs/commands/ and a workspaces guide exist. No benchmark figures are
     published (PLAN.md §2, 2026-11-23).

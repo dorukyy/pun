@@ -809,6 +809,7 @@ pub(crate) fn bump_after_update(
         .to_string();
     let text = std::fs::read_to_string(&path).with_context(|| format!("can't read {file}"))?;
     let (bumped, changes) = bump(&text, &lock, scope, &updated)?;
+    let changes = changes.len();
     if changes == 0 {
         eprintln!("No requirements to update in {file}.");
         project.lock = Some(lock);
