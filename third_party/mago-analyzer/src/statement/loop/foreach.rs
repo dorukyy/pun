@@ -168,6 +168,7 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
             Rc::new(value_type),
             false,
             if is_by_reference { PropertyWriteKind::Mutation } else { PropertyWriteKind::Direct },
+            true,
         )?;
         loop_block_context.locals.extend(restored_key_variables);
 
@@ -200,6 +201,7 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
                 Rc::new(key_type),
                 false,
                 PropertyWriteKind::Direct,
+                true,
             )?;
 
             if !assigned {
@@ -431,6 +433,7 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Foreach<'arena> {
                         Rc::new(refined),
                         false,
                         PropertyWriteKind::Mutation,
+                        true,
                     )?;
                 }
             } else {

@@ -1046,6 +1046,7 @@ fn increment_operand<'ctx, 'arena, A: Arena>(
         Rc::clone(&resulting_type_union),
         false,
         PropertyWriteKind::Mutation,
+        true,
     );
     block_context.flags.set_target_operands_analyzed(was_target_analyzed);
     let successful = successful?;
@@ -1324,6 +1325,7 @@ fn decrement_operand<'ctx, 'arena, A: Arena>(
         Rc::clone(&resulting_type_union),
         false,
         PropertyWriteKind::Mutation,
+        true,
     );
     block_context.flags.set_target_operands_analyzed(was_target_analyzed);
     let successful = successful?;

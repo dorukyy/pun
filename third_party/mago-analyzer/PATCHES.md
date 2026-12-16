@@ -5413,3 +5413,17 @@ trait's method body kept `TRow of object`, so `return new Box($rows)` was report
 return type. PHPStan resolves the inline tag with the using class's template type map, as it does the method's own
 PHPDoc (shipfastlabs/pun#346). `crates/pun-analyse/tests/trait_use_templates.rs` covers it, with a `@var` of another
 class and an unbound use as controls, against PHPStan 2.3.5.
+
+## A list written at a computed offset stays a list only when the offset is known
+
+`expression/assignment/array_assignment.rs` `update_array_assignment_child_type()`: a write to a list at a
+non-literal int offset kept the list, so `$items[$index] = new Item(...)` after `$items[$index]` was read in a
+`for` loop left `list<Item>`, and `array_values($items)` was reported as `arrayValues.list` (shipfastlabs/pun#266).
+PHPStan's `AssignHandler::produceArrayDimFetchAssignValueToWrite()` keeps the list only when the written offset fetch
+is already in scope, through `shouldKeepList()` (`$array[$i + 1]` after `$array[$i]`, `array_key_first()`,
+`array_key_last()`, `array_search()`, and `count($array) - N` on a non-empty list), and otherwise drops it for any
+offset but `0`. `written_offset_is_known()` reads that from the block context before `assign_to_expression()` forgets
+the written offset fetch, and passes it down as `offset_is_known`; every other caller of `assign_to_expression()`
+passes `true`, which keeps the previous behavior. `crates/pun-analyse/tests/fixtures/coverage/list-offset-write` covers
+it, with an unknown offset, a read offset, the next offset, `array_key_last()` and `count() - 1`, against PHPStan
+2.3.5.
