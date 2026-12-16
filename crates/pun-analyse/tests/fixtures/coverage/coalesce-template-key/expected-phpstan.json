@@ -1,0 +1,33 @@
+{
+ "general": [],
+ "errors": [
+  {
+   "file": "keys.php",
+   "line": 15,
+   "identifier": "phpstan.dumpType",
+   "message": "Dumped type: array<TKey of (int|string) (function CoalesceTemplateKey\\copyAll(), argument), mixed>",
+   "tip": null
+  },
+  {
+   "file": "keys.php",
+   "line": 32,
+   "identifier": "phpstan.dumpType",
+   "message": "Dumped type: array<TKey of (int|string) (function CoalesceTemplateKey\\readKind(), argument), mixed>",
+   "tip": null
+  },
+  {
+   "file": "keys.php",
+   "line": 44,
+   "identifier": "phpstan.dumpType",
+   "message": "Dumped type: array<TKey of (int|string) (function CoalesceTemplateKey\\hasNoKind(), argument), mixed>",
+   "tip": null
+  },
+  {
+   "file": "keys.php",
+   "line": 56,
+   "identifier": "phpstan.dumpType",
+   "message": "Dumped type: array<TKey of int (function CoalesceTemplateKey\\intKeys(), argument), mixed>",
+   "tip": null
+  }
+ ]
+}
