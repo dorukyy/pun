@@ -36,7 +36,7 @@ pun update --dry-run
 | `-i`, `--interactive` | Pick the packages to update from a list. Needs a terminal. |
 | `--bump-after-update[=dev\|no-dev]` | Afterwards, raise `composer.json`'s constraints to the installed versions, as `composer bump`. Also `config.bump-after-update`. |
 | `--no-cooldown` | Turn off the cooldown policy for this run. |
-| `--no-audit` | Accepted. Pun runs no audit. |
+| `--no-audit` | Skip the audit of the new lock. Also `COMPOSER_NO_AUDIT=1`. Without it, the update ends with an audit of the installed packages (of the lock with `--no-install`), which reports and never changes the exit code. |
 
 Update also takes every [`pun install`](/docs/commands/install#options) option.
 

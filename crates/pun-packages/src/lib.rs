@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod autoload;
 pub mod bins;
 pub mod classmap;
@@ -18,6 +19,7 @@ pub mod plugins;
 pub mod query;
 pub mod resolver;
 pub mod scripts;
+pub mod status;
 pub mod store;
 pub mod validate;
 pub mod verify;

@@ -10,12 +10,16 @@ mod analyse_report;
 mod baseline;
 mod cache;
 mod composer;
+mod composer_audit;
+mod composer_bump;
 mod composer_check_platform_reqs;
 mod composer_config;
 mod composer_depends;
 mod composer_fund;
 mod composer_licenses;
+mod composer_reinstall;
 mod composer_show;
+mod composer_status;
 mod composer_suggests;
 mod console;
 mod exec;
@@ -412,6 +416,8 @@ pub(crate) enum Exit {
     Unreadable = 3,
     /// The lock doesn't meet composer.json's requirements (Composer's `Installer::ERROR_LOCK_FILE_INVALID`).
     LockInvalid = 4,
+    /// `install --audit` and the audit failed (Composer's `Installer::ERROR_AUDIT_FAILED`).
+    AuditFailed = 5,
     /// `--strict-psr-autoloader` and the autoloader has PSR violations (Composer's
     /// `Installer::ERROR_PSR_AUTOLOAD_VIOLATION`).
     PsrViolation = 6,

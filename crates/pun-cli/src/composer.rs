@@ -225,6 +225,15 @@ enum ComposerCmd {
     /// Show which packages keep a version of a package out, as `composer prohibits` does.
     #[command(visible_alias = "why-not")]
     Prohibits(crate::composer_depends::ProhibitsArgs),
+    /// Check the installed packages for security advisories, abandoned packages and policy matches, as
+    /// `composer audit` does.
+    Audit(crate::composer_audit::AuditArgs),
+    /// List the installed packages changed locally, as `composer status` does.
+    Status(crate::composer_status::StatusArgs),
+    /// Remove the installed packages a name or type picks and install them again, as `composer reinstall` does.
+    Reinstall(crate::composer_reinstall::ReinstallArgs),
+    /// Raise the lower bound of composer.json's requirements to the locked versions, as `composer bump` does.
+    Bump(crate::composer_bump::BumpArgs),
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -391,6 +400,10 @@ pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
         ComposerCmd::Outdated(o) => crate::composer_show::outdated(o, &globals),
         ComposerCmd::Depends(d) => crate::composer_depends::depends(&d, &globals),
         ComposerCmd::Prohibits(p) => crate::composer_depends::prohibits(&p, &globals),
+        ComposerCmd::Audit(a) => crate::composer_audit::run(&a, &globals),
+        ComposerCmd::Status(s) => crate::composer_status::run(&s, &globals),
+        ComposerCmd::Reinstall(r) => crate::composer_reinstall::run(&r, &globals),
+        ComposerCmd::Bump(b) => crate::composer_bump::run(&b, &globals),
         ComposerCmd::Other(args) => {
             let name = args.first().map_or("", String::as_str);
             let parsed = ScriptCommand::read(&args);

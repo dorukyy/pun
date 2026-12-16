@@ -5,7 +5,7 @@ use crate::constraint::Constraint;
 use crate::error::{Context, Error, Result, bail};
 use crate::fetch::{Fetched, Fetcher, redact};
 use crate::kept::{Reader, Writer};
-use crate::version::{branch_alias, is_platform, normalize, stability_of};
+use crate::version::{branch_alias, is_platform, name_matches, normalize, stability_of};
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -27,6 +27,9 @@ pub struct ComposerRepository<'a> {
     /// ones this repository supplied.
     filter_metadata: bool,
     advisory_metadata: bool,
+    /// What the root says about audits: `security-advisories.api-url`, the `filter` lists, and the names
+    /// `available-packages` and `available-package-patterns` limit the repository to.
+    audit: AuditInfo,
     files: HashMap<String, Option<File>>,
     /// The files `prefetch` named, asked for with the next wave `load` sends.
     wanted_ahead: Vec<String>,
@@ -409,6 +412,7 @@ impl<'a> ComposerRepository<'a> {
             notify: None,
             filter_metadata: false,
             advisory_metadata: false,
+            audit: AuditInfo::default(),
             files: HashMap::new(),
             wanted_ahead: vec![],
             ahead: HashMap::new(),
@@ -479,6 +483,7 @@ impl<'a> ComposerRepository<'a> {
             |key: &str| root.get(key).and_then(|f| f.get("metadata")) == Some(&Value::Bool(true));
         self.filter_metadata = flag("filter");
         self.advisory_metadata = flag("security-advisories");
+        self.audit = AuditInfo::of(&root, &url)?;
         Ok(())
     }
 
@@ -1060,6 +1065,389 @@ impl Repository for ComposerRepository<'_> {
             }
         }
         Ok(out)
+    }
+}
+
+/// What a repository's packages.json says about audits (`ComposerRepository::loadRootServerFile`).
+#[derive(Debug, Default)]
+struct AuditInfo {
+    /// `security-advisories`: whether its per-package files carry advisories, and its API's URL.
+    advisories: Option<(bool, Option<String>)>,
+    /// `filter`: whether its per-package files carry filter entries, the lists it serves, its summary's URL and its
+    /// API's URL.
+    filter: Option<FilterInfo>,
+    /// `available-packages` and `available-package-patterns`, when the root names them.
+    available: Option<(Vec<String>, Vec<String>)>,
+}
+
+#[derive(Debug, Default)]
+struct FilterInfo {
+    metadata: bool,
+    lists: Vec<String>,
+    summary: Option<String>,
+    api: Option<String>,
+}
+
+impl AuditInfo {
+    fn of(root: &Map<String, Value>, url: &str) -> Result<AuditInfo> {
+        let strings = |k: &str| -> Option<Vec<String>> {
+            let list = root.get(k)?.as_array()?;
+            Some(
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_ascii_lowercase)
+                    .collect(),
+            )
+        };
+        let available = match (
+            strings("available-packages"),
+            strings("available-package-patterns"),
+        ) {
+            (None, None) => None,
+            (names, patterns) => Some((names.unwrap_or_default(), patterns.unwrap_or_default())),
+        };
+        let link = |v: Option<&Value>| {
+            v.and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| canonical(url, s))
+        };
+        let advisories = match root.get("security-advisories") {
+            Some(a @ (Value::Object(_) | Value::Array(_))) => {
+                let api = link(a.get("api-url"));
+                if api.is_none() && available.is_none() {
+                    bail!(
+                        "Invalid security advisory configuration on {}: If the repository does not provide a security-advisories.api-url then available-packages or available-package-patterns are required to be provided for performance reason.",
+                        redact(url)
+                    );
+                }
+                let metadata = a.get("metadata").is_some_and(truthy);
+                Some((metadata, api))
+            }
+            _ => None,
+        };
+        let filter = match root.get("filter") {
+            Some(f @ (Value::Object(_) | Value::Array(_))) => {
+                const RESERVED: [&str; 13] = [
+                    "advisories",
+                    "abandoned",
+                    "cooldown",
+                    "package",
+                    "packages",
+                    "license",
+                    "licence",
+                    "licenses",
+                    "licences",
+                    "support",
+                    "maintenance",
+                    "security",
+                    "minimum-release-age",
+                ];
+                let lists = (f
+                    .get("lists")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten())
+                .filter(|(name, config)| {
+                    config.is_object()
+                        && config.get("enabled").is_some_and(truthy)
+                        && !RESERVED.contains(&name.as_str())
+                        && !name.starts_with("ignore")
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+                Some(FilterInfo {
+                    metadata: f.get("metadata").is_some_and(truthy),
+                    lists,
+                    summary: link(f.get("summary-url")),
+                    api: link(f.get("api-url")),
+                })
+            }
+            _ => None,
+        };
+        Ok(AuditInfo {
+            advisories,
+            filter,
+            available,
+        })
+    }
+}
+
+/// PHP's `(bool)` of a JSON value.
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !(s.is_empty() || s == "0"),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+/// A list of `names` as PHP's `http_build_query(['packages' => $names])` writes it.
+fn packages_query(names: &[&str]) -> String {
+    let encode = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                    (b as char).to_string()
+                }
+                b' ' => "+".into(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    (names.iter().enumerate())
+        .map(|(i, name)| format!("packages%5B{i}%5D={}", encode(name)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Composer's `ADVISORY_API_BATCH_SIZE`: the names one security-advisories request asks about.
+const ADVISORY_BATCH: usize = 500;
+
+/// A package's advisories or filter entries as the repository gives them, by lowercase package name.
+pub type Raw = Vec<(String, Map<String, Value>)>;
+
+impl ComposerRepository<'_> {
+    /// The names of `names` the repository may hold: all of them, unless its root lists what it has.
+    fn available<'n>(&self, names: &[&'n str]) -> Vec<&'n str> {
+        match &self.audit.available {
+            None => names.to_vec(),
+            Some((listed, patterns)) => (names.iter().copied())
+                .filter(|n| {
+                    listed.iter().any(|l| l == n) || patterns.iter().any(|p| name_matches(p, n))
+                })
+                .collect(),
+        }
+    }
+
+    /// Composer's `hasSecurityAdvisories`.
+    pub fn has_advisories(&mut self) -> Result<bool> {
+        self.root()?;
+        Ok(matches!(self.audit.advisories, Some((metadata, ref api)) if metadata || api.is_some()))
+    }
+
+    /// Composer's `getSecurityAdvisories` without partial advisories: each advisory the repository has for `names`
+    /// (lowercase), unmatched yet against the versions. The API answers in batches of 500 names, one request each,
+    /// sent at once; a repository without one has its advisories in its per-package files.
+    pub fn security_advisories(&mut self, names: &[&str]) -> Result<Raw> {
+        self.root()?;
+        let Some((_, api)) = self.audit.advisories.clone() else {
+            return Ok(vec![]);
+        };
+        let names: Vec<&str> = (self.available(names).into_iter())
+            .filter(|n| !is_platform(n) && *n != "__root__")
+            .collect();
+        let mut out = vec![];
+        let Some(api) = api else {
+            let owned: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
+            self.fetch_missing(&owned)?;
+            for name in &owned {
+                let Some(Some(file)) = self.files.get(name) else {
+                    continue;
+                };
+                for a in (file
+                    .parsed
+                    .advisories
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten())
+                .filter_map(Value::as_object)
+                {
+                    out.push((name.clone(), a.clone()));
+                }
+            }
+            return Ok(out);
+        };
+        if names.is_empty() {
+            return Ok(out);
+        }
+        let fetcher = self.fetcher;
+        let answers: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
+            // Collected first, so every batch is sent before any answer is awaited.
+            #[expect(clippy::needless_collect, reason = "the requests run at once")]
+            let posts: Vec<_> = (names.chunks(ADVISORY_BATCH))
+                .map(|batch| {
+                    let (api, body) = (&api, packages_query(batch));
+                    scope.spawn(move || {
+                        fetcher.post(api, "application/x-www-form-urlencoded", body.as_bytes())
+                    })
+                })
+                .collect();
+            posts
+                .into_iter()
+                .map(|p| p.join().expect("a request thread"))
+                .collect()
+        });
+        for answer in answers {
+            #[derive(Deserialize)]
+            struct Answer {
+                advisories: Option<Map<String, Value>>,
+            }
+            let body = answer?;
+            let parsed: Answer = serde_json::from_slice(&body)
+                .with_context(|| format!("{} is not valid JSON", redact(&api)))?;
+            for (name, list) in parsed.advisories.into_iter().flatten() {
+                let name = name.to_ascii_lowercase();
+                // Composer drops a name it did not ask about.
+                if !names.contains(&name.as_str()) {
+                    continue;
+                }
+                for a in list
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_object)
+                {
+                    out.push((name.clone(), a.clone()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Composer's `getFilterLists` behind `hasFilter`: the lists the repository's filter metadata serves, less the
+    /// ones its config (`skipped`) turns off.
+    pub fn filter_lists(&mut self, skipped: &[String]) -> Result<Vec<String>> {
+        self.root()?;
+        Ok(match &self.audit.filter {
+            Some(f) if f.metadata => (f.lists.iter())
+                .filter(|l| !skipped.contains(l))
+                .cloned()
+                .collect(),
+            _ => vec![],
+        })
+    }
+
+    /// Composer's `getFilter`: the filter entries of `lists` the repository has for `versions` (each lowercase name
+    /// with the normalized versions it is installed at), unmatched yet against the versions. With an API, one
+    /// request; with a summary, only the names it lists at a matching version have their per-package file read;
+    /// else every name's.
+    pub fn filter_entries(
+        &mut self,
+        versions: &[(&str, Vec<&str>)],
+        lists: &[String],
+    ) -> Result<Raw> {
+        self.root()?;
+        let Some(info) = &self.audit.filter else {
+            return Ok(vec![]);
+        };
+        let (summary, api) = (info.summary.clone(), info.api.clone());
+        let names: Vec<&str> = versions.iter().map(|(n, _)| *n).collect();
+        let mut names = self.available(&names);
+        let mut out = vec![];
+        if let Some(api) = api {
+            let purls: Vec<String> = names
+                .iter()
+                .map(|n| format!("pkg://composer/{n}"))
+                .collect();
+            let body = serde_json::json!({"packages": purls, "lists": lists}).to_string();
+            let answer = self
+                .fetcher
+                .post(&api, "application/json", body.as_bytes())?;
+            let filter = serde_json::from_slice::<Value>(&answer)
+                .ok()
+                .and_then(|v| v.get("filter").and_then(Value::as_object).cloned())
+                .with_context(|| {
+                    format!(
+                        "Filter api-url {} returned an unexpected response for {}",
+                        redact(&api),
+                        redact(&self.url)
+                    )
+                })?;
+            push_entries(&mut out, &filter, None);
+            return Ok(out);
+        }
+        if let Some(summary) = summary {
+            let data = self
+                .cached_or_fetch(&summary, "filter-summary.json", 0)?
+                .with_context(|| {
+                    format!(
+                        "Filter summary URL {} returned 404 for {}",
+                        redact(&summary),
+                        redact(&self.url)
+                    )
+                })?;
+            let filter = data
+                .get("filter")
+                .and_then(Value::as_object)
+                .with_context(|| {
+                    format!(
+                        "Filter summary URL {} returned 404 for {}",
+                        redact(&summary),
+                        redact(&self.url)
+                    )
+                })?;
+            let mut candidates: Vec<&str> = vec![];
+            for list in lists {
+                let Some(listed) = filter.get(list) else {
+                    continue;
+                };
+                let Some(listed) = listed.as_object() else {
+                    bail!(
+                        "Invalid filter summary received from {}: list \"{list}\" must map to an object of package => constraint",
+                        redact(&self.url)
+                    );
+                };
+                for (package, constraint) in listed {
+                    let Some(constraint) = constraint.as_str() else {
+                        bail!(
+                            "Invalid filter summary received from {}: list \"{list}\" entries must be strings",
+                            redact(&self.url)
+                        );
+                    };
+                    let package = package.to_ascii_lowercase();
+                    let Some((name, at)) = versions.iter().find(|(n, _)| *n == package) else {
+                        continue;
+                    };
+                    let constraint = crate::constraint::parse(constraint)?;
+                    if at.iter().any(|v| constraint.matches(&Constraint::exact(v))) {
+                        candidates.push(name);
+                    }
+                }
+            }
+            names.retain(|n| candidates.contains(n));
+        }
+        let owned: Vec<String> = (names.iter())
+            .filter(|n| !is_platform(n) && **n != "__root__")
+            .map(|n| (*n).to_string())
+            .collect();
+        self.fetch_missing(&owned)?;
+        for name in &owned {
+            if let Some(Some(file)) = self.files.get(name)
+                && let Some(filter) = file.parsed.filter.as_ref().and_then(Value::as_object)
+            {
+                push_entries(&mut out, filter, Some(name));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Each entry of `filter` (list name to entries) with a constraint, as `FilterListEntryBuilder::build` takes it:
+/// its list's name under `list`, and `package` set to `default` when it has none (else it is skipped).
+fn push_entries(out: &mut Raw, filter: &Map<String, Value>, default: Option<&str>) {
+    for (list, entries) in filter {
+        for entry in entries
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+        {
+            if !entry.contains_key("constraint") {
+                continue;
+            }
+            let mut entry = entry.clone();
+            if !entry.contains_key("package") {
+                let Some(name) = default else {
+                    continue;
+                };
+                entry.insert("package".into(), name.into());
+            }
+            out.push((list.clone(), entry));
+        }
     }
 }
 

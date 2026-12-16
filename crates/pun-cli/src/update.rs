@@ -83,7 +83,7 @@ pub(crate) struct ResolveArgs {
     /// Turn off the cooldown policy's blocking for this run.
     #[arg(long)]
     no_cooldown: bool,
-    /// Accepted as Composer takes it: Pun runs no audit after an update.
+    /// Skip the audit of the new lock (also `COMPOSER_NO_AUDIT=1`).
     #[arg(long)]
     no_audit: bool,
 }
@@ -208,6 +208,9 @@ impl ResolveArgs {
         let on = |k: &str| pun_packages::php::truthy(env(k).as_deref());
         self.minimal_changes |= on("COMPOSER_MINIMAL_CHANGES");
         self.with_all_dependencies |= on("COMPOSER_WITH_ALL_DEPENDENCIES");
+        self.no_audit |= on("COMPOSER_NO_AUDIT");
+        // An update, a require and a remove audit what they lock unless told not to (`createAuditConfig`).
+        install.audit = !self.no_audit;
         if !remove {
             self.prefer_stable |= on("COMPOSER_PREFER_STABLE");
             self.prefer_lowest |= on("COMPOSER_PREFER_LOWEST");
@@ -631,7 +634,7 @@ fn finish(
                 project.lock = old;
                 code
             }
-            None => Ok(Exit::Success),
+            None => crate::composer_audit::after_install(project, &lock, a, None, "installed"),
         };
     }
     let lock_path = project.lock_path.clone();
@@ -666,6 +669,15 @@ fn finish(
         })
     } else {
         install_locked(project, &lock, a, started, true)
+    };
+    // `Installer::run` audits after an update that wrote the lock and installed it: the lock's packages with
+    // --no-install, else the installed ones.
+    let result = match result {
+        Ok(Exit::Success) => {
+            let locked = plan.resolve.no_install.then_some(true);
+            crate::composer_audit::after_install(project, &lock, a, locked, "locked")
+        }
+        other => other,
     };
     let previous = project.lock.take();
     if let (Some(scope), Ok(Exit::Success)) = (plan.bump, &result) {
@@ -797,6 +809,7 @@ pub(crate) fn bump_after_update(
         .to_string();
     let text = std::fs::read_to_string(&path).with_context(|| format!("can't read {file}"))?;
     let (bumped, changes) = bump(&text, &lock, scope, &updated)?;
+    let changes = changes.len();
     if changes == 0 {
         eprintln!("No requirements to update in {file}.");
         project.lock = Some(lock);
