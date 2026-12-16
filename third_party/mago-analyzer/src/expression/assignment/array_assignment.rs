@@ -35,9 +35,13 @@ use mago_reporting::Annotation;
 use mago_reporting::Issue;
 use mago_span::HasSpan;
 use mago_syntax::cst::Access;
+use mago_syntax::cst::BinaryOperator;
+use mago_syntax::cst::Call;
 use mago_syntax::cst::Expression;
+use mago_syntax::cst::Literal;
 use mago_syntax::cst::Variable;
 use mago_word::Word;
+use mago_word::concat_word;
 use mago_word::empty_word;
 use mago_word::word;
 
@@ -53,9 +57,11 @@ use crate::expression::assignment::property_assignment;
 use crate::expression::assignment::static_property_assignment;
 use crate::utils::expression::array::ArrayTarget;
 use crate::utils::expression::array::get_array_target_type_given_index;
+use crate::resolver::function::is_builtin_function_call;
 use crate::utils::expression::get_block_expression_id;
 use crate::utils::expression::get_root_expression_id;
 use crate::utils::expression::get_index_id;
+use crate::utils::misc::unwrap_expression;
 
 pub(crate) fn analyze<'ctx, 'arena, A>(
     context: &mut Context<'ctx, 'arena, A>,
@@ -64,6 +70,7 @@ pub(crate) fn analyze<'ctx, 'arena, A>(
     array_target: ArrayTarget<'_, 'arena>,
     assign_value_type: &TUnion,
     initializes_marker: bool,
+    offset_is_known: bool,
 ) -> Result<(), AnalysisError>
 where
     A: Arena,
@@ -93,6 +100,10 @@ where
 
     let mut root_array_type =
         artifacts.get_rc_expression_type(root_array_expression).cloned().unwrap_or_else(|| Rc::new(get_mixed()));
+    let root_span = root_array_expression.span();
+    artifacts
+        .offset_write_holder_types
+        .insert((root_span.start.offset, root_span.end.offset), (*root_array_type).clone());
     let root_is_array_access_object =
         root_array_type.types.iter().all(|atomic| atomic.extends_or_implements(context.codebase, b"ArrayAccess"));
     let root_is_array = root_array_type.types.iter().all(TAtomic::is_array);
@@ -135,6 +146,9 @@ where
         root_array_type.types = root_array_type.types.iter().filter(|atomic| !inaccessible(atomic)).cloned().collect();
     }
     let root_is_string = root_array_type.has_string();
+    let keeps_list = !writes_container_directly
+        || offset_is_known
+        || count_offset_keeps_list(context, block_context, array_target, index_type.as_deref(), &root_array_type);
     let root_array_type = if !key_values.is_empty() {
         update_type_with_key_values(context, root_array_type, &current_type, &key_values, index_type.as_ref(), definite)
     } else if !root_is_string {
@@ -146,6 +160,7 @@ where
             root_array_type,
             array_target.span(),
             root_var_id.is_none_or(|id| !block_context.references_in_scope.contains_key(&id)),
+            keeps_list,
         )
     } else {
         root_array_type
@@ -673,6 +688,107 @@ fn breaks_list(key_type: &TUnion) -> bool {
     })
 }
 
+/// AssignHandler::produceArrayDimFetchAssignValueToWrite(): a list written at a computed offset stays a list only
+/// through setExistingOffsetValueType(), when the written offset fetch is already known, or through
+/// AssignHandler::shouldKeepList(). Otherwise AccessoryArrayListType::setOffsetValueType() drops the list for any
+/// offset but `0`, which a literal offset handles in `update_type_with_key_values()`. This covers every case but
+/// shouldKeepList()'s `count($array) - N`, which needs the offset's type: `count_offset_keeps_list()`. Read it before
+/// the assignment forgets the written offset fetch.
+pub(crate) fn written_offset_is_known<A>(
+    context: &Context<'_, '_, A>,
+    block_context: &BlockContext<'_>,
+    array_target: ArrayTarget<'_, '_>,
+) -> bool
+where
+    A: Arena,
+{
+    let ArrayTarget::Access(array_access) = array_target else {
+        return true;
+    };
+    let array_id = get_block_expression_id(array_access.array, context, block_context);
+    let is_known = |index: &Expression<'_>| {
+        array_id.zip(get_block_expression_id(index, context, block_context)).is_some_and(|(array_id, index_id)| {
+            block_context.locals.contains_key(&concat_word!(array_id.as_bytes(), b"[", index_id.as_bytes(), b"]"))
+        })
+    };
+
+    let index = array_access.index;
+    if is_known(index) {
+        return true;
+    }
+
+    match unwrap_expression(index) {
+        Expression::Binary(binary) if matches!(binary.operator, BinaryOperator::Addition(_)) => {
+            (is_literal_one(binary.lhs) && is_known(binary.rhs)) || (is_literal_one(binary.rhs) && is_known(binary.lhs))
+        }
+        _ => is_call_on_array(context, block_context, array_access.array, index, &[b"array_key_last", b"array_key_first"], 0)
+            || is_call_on_array(context, block_context, array_access.array, index, &[b"array_search"], 1),
+    }
+}
+
+/// AssignHandler::shouldKeepList(): `$array[count($array) - N]` keeps a non-empty list when the offset is never
+/// negative.
+fn count_offset_keeps_list<A>(
+    context: &Context<'_, '_, A>,
+    block_context: &BlockContext<'_>,
+    array_target: ArrayTarget<'_, '_>,
+    index_type: Option<&TUnion>,
+    root_type: &TUnion,
+) -> bool
+where
+    A: Arena,
+{
+    let ArrayTarget::Access(array_access) = array_target else {
+        return false;
+    };
+    let Expression::Binary(binary) = unwrap_expression(array_access.index) else {
+        return false;
+    };
+
+    matches!(binary.operator, BinaryOperator::Subtraction(_))
+        && matches!(unwrap_expression(binary.rhs), Expression::Literal(Literal::Integer(_)))
+        && is_call_on_array(context, block_context, array_access.array, binary.lhs, &[b"count", b"sizeof"], 0)
+        && is_non_negative_int(index_type)
+        && root_type.types.iter().all(|atomic| matches!(atomic, TAtomic::Array(array) if array.is_non_empty()))
+}
+
+/// Whether `expression` calls one of the built-in functions `names` with `array` as the argument at `position`.
+fn is_call_on_array<A>(
+    context: &Context<'_, '_, A>,
+    block_context: &BlockContext<'_>,
+    array: &Expression<'_>,
+    expression: &Expression<'_>,
+    names: &[&[u8]],
+    position: usize,
+) -> bool
+where
+    A: Arena,
+{
+    let Expression::Call(Call::Function(call)) = unwrap_expression(expression) else {
+        return false;
+    };
+    let Some(array_id) = get_block_expression_id(array, context, block_context) else {
+        return false;
+    };
+
+    names.iter().any(|name| is_builtin_function_call(call, name, context.resolved_names, context.codebase))
+        && call.argument_list.arguments.get(position).is_some_and(|argument| {
+            get_block_expression_id(argument.value(), context, block_context) == Some(array_id)
+        })
+}
+
+fn is_literal_one(expression: &Expression<'_>) -> bool {
+    matches!(unwrap_expression(expression), Expression::Literal(Literal::Integer(integer)) if integer.value == Some(1))
+}
+
+fn is_non_negative_int(index_type: Option<&TUnion>) -> bool {
+    index_type.is_some_and(|index_type| {
+        index_type.types.iter().all(|atomic| {
+            matches!(atomic, TAtomic::Scalar(TScalar::Integer(integer)) if integer.get_bounds().0.is_some_and(|min| min >= 0))
+        })
+    })
+}
+
 fn update_array_assignment_child_type<'ctx, A>(
     context: &mut Context<'ctx, '_, A>,
     block_context: &BlockContext<'ctx>,
@@ -681,6 +797,7 @@ fn update_array_assignment_child_type<'ctx, A>(
     mut root_type: TUnion,
     target_span: mago_span::Span,
     mark_non_empty: bool,
+    keeps_list: bool,
 ) -> TUnion
 where
     A: Arena,
@@ -691,7 +808,8 @@ where
     if let Some(key_type) = key_type {
         let key_type = normalize_key_type(key_type);
 
-        let breaks_list = breaks_list(&key_type);
+        let known_non_list = breaks_list(&key_type);
+        let breaks_list = known_non_list || !keeps_list;
 
         for original_type in root_type.types.as_ref() {
             match original_type {
@@ -729,7 +847,7 @@ where
                             )),
                             known_items,
                             non_empty: true,
-                            known_non_list: true,
+                            known_non_list,
                         })));
                         extended_shapes.push(original_type.clone());
                     }

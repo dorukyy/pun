@@ -536,6 +536,7 @@ where
     parent_artifacts.if_false_assertions.extend(std::mem::take(&mut artifacts.if_false_assertions));
     parent_artifacts.nullsafe_method_receiver_types.extend(std::mem::take(&mut artifacts.nullsafe_method_receiver_types));
     parent_artifacts.property_offset_writes.extend(std::mem::take(&mut artifacts.property_offset_writes));
+    parent_artifacts.offset_write_holder_types.extend(std::mem::take(&mut artifacts.offset_write_holder_types));
     parent_artifacts
         .late_expression_types
         .extend(std::mem::take(&mut artifacts.late_expression_types));

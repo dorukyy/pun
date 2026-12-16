@@ -178,6 +178,13 @@ where
     }
 
     let target_variable_id = get_block_expression_id(target_expression, context, block_context);
+    // Pun: read before `remove_descendants()` below forgets the written offset fetch.
+    let offset_is_known = match target_expression {
+        Expression::ArrayAccess(array_access) => {
+            array_assignment::written_offset_is_known(context, block_context, array_access.into())
+        }
+        _ => true,
+    };
     let mut reads: Vec<_> = if assignment_operator.is_none()
         && matches!(target_expression, Expression::Variable(Variable::Direct(_)))
         && context.raw_callback_gather_depth == 0
@@ -442,6 +449,7 @@ where
         Rc::clone(&source_type),
         false,
         property_write_kind,
+        offset_is_known,
     );
     block_context.flags.set_target_operands_analyzed(was_target_analyzed);
     let successful = successful?;
@@ -602,6 +610,7 @@ pub(crate) fn assign_to_expression<'ctx, 'ast, 'arena, A>(
     mut source_type: Rc<TUnion>,
     destructuring: bool,
     property_write_kind: PropertyWriteKind,
+    offset_is_known: bool,
 ) -> Result<bool, AnalysisError>
 where
     A: Arena,
@@ -681,10 +690,26 @@ where
             target_expression_id,
         )?,
         Expression::ArrayAccess(array_access) => {
-            array_assignment::analyze(context, block_context, artifacts, array_access.into(), &source_type, initializes_marker)?;
+            array_assignment::analyze(
+                context,
+                block_context,
+                artifacts,
+                array_access.into(),
+                &source_type,
+                initializes_marker,
+                offset_is_known,
+            )?;
         }
         Expression::ArrayAppend(array_append) => {
-            array_assignment::analyze(context, block_context, artifacts, array_append.into(), &source_type, initializes_marker)?;
+            array_assignment::analyze(
+                context,
+                block_context,
+                artifacts,
+                array_append.into(),
+                &source_type,
+                initializes_marker,
+                offset_is_known,
+            )?;
         }
         Expression::Array(array) => {
             analyze_destructuring(
@@ -866,6 +891,7 @@ where
             if created_null { Rc::new(source_type.to_non_nullable()) } else { Rc::clone(source_type) },
             false,
             PropertyWriteKind::Mutation,
+            true,
         )?;
     }
 
