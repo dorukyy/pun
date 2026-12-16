@@ -604,6 +604,13 @@ impl Facts {
         (self.file).get_or_init(|| mago_file(&self.path, &self.native_source, FileType::Host))
     }
 
+    /// The type of an array an offset write targets, before the write: Rector reads a dim fetch's array in the scope
+    /// before the assignment, where [`Self::full_type()`] gives its type after the write.
+    pub(crate) fn offset_write_holder_type(&self, span: Span) -> Option<&TUnion> {
+        (self.documented_artifacts()?.offset_write_holder_types)
+            .get(&(span.start as u32, span.end as u32))
+    }
+
     pub(crate) fn full_type(&self, span: Span) -> Option<&TUnion> {
         let full = (self.documented_artifacts()?.expression_types)
             .get(&(span.start as u32, span.end as u32))?;

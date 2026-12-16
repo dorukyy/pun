@@ -5427,3 +5427,6 @@ the written offset fetch, and passes it down as `offset_is_known`; every other c
 passes `true`, which keeps the previous behavior. `crates/pun-analyse/tests/fixtures/coverage/list-offset-write` covers
 it, with an unknown offset, a read offset, the next offset, `array_key_last()` and `count() - 1`, against PHPStan
 2.3.5.
+`artifacts.rs` `offset_write_holder_types` keeps the written array's type before the write, by the root expression's
+span, since `expression_types` holds the type after it: pun-lint's AddParamFromDimFetchKeyUseRector port reads it, as
+Rector reads `$list` in `$list[$key] = 3` before the assignment, so it still types `$key` as `int` for a list.

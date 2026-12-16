@@ -100,6 +100,10 @@ where
 
     let mut root_array_type =
         artifacts.get_rc_expression_type(root_array_expression).cloned().unwrap_or_else(|| Rc::new(get_mixed()));
+    let root_span = root_array_expression.span();
+    artifacts
+        .offset_write_holder_types
+        .insert((root_span.start.offset, root_span.end.offset), (*root_array_type).clone());
     let root_is_array_access_object =
         root_array_type.types.iter().all(|atomic| atomic.extends_or_implements(context.codebase, b"ArrayAccess"));
     let root_is_array = root_array_type.types.iter().all(TAtomic::is_array);
