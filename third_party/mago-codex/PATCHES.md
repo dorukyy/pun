@@ -1728,3 +1728,12 @@ Not changed: in a final class PHPStan reads `T&static::class` as the literal, wh
 plain `@param static::class` stays the declaring class's literal (PHPStan: `class-string<static>` in a class that is
 not final); and a trait's `static::class` is not re-read for each class that uses it, as PHPStan's FileTypeMapper does.
 `crates/pun-analyse/tests/fixtures/instance-property-reads` covers these cases against PHPStan 2.3.5.
+
+## The order of a class-like's trait uses
+
+`metadata/class_like.rs`: `add_used_trait()` also records each trait a class-like's own `use` statements name in
+`used_trait_order`, in declaration order, and `direct_trait_names_in_order()` returns it (the unordered
+`direct_trait_names()` for a class-like built without its source). `used_traits` is a hash set and loses the order
+that PHP's `ReflectionClass::getTraits()` keeps and PHPStan's property tag lookup and hierarchy distances follow.
+`mago-analyzer`'s `resolver/property.rs` uses it (see that crate's PATCHES.md, "A `@property` tag over a real
+property"); `crates/pun-analyse/tests/property_annotation_over_real.rs` covers it against PHPStan 2.3.5.
