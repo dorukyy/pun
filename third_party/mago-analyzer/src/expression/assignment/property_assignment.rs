@@ -176,7 +176,12 @@ where
                 &mut union_comparison_result,
             );
 
-        if type_match_found && let Some(replacement) = union_comparison_result.replacement_union_type {
+        // Pun: the comparator widens a literal to the property type (`5` to `int`); PHPStan's AssignHandler keeps the
+        // assigned type, so `$this->count = 5` reads `5` until the next write (shipfastlabs/pun#252).
+        if type_match_found
+            && !assigned_value_type.is_literal_of(&resolved_property.property_type)
+            && let Some(replacement) = union_comparison_result.replacement_union_type
+        {
             widened_assigned_type = Some(match widened_assigned_type {
                 Some(existing) => add_union_type(existing, &replacement, context.codebase, CombinerOptions::default()),
                 None => replacement,

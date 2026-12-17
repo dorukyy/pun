@@ -5455,3 +5455,30 @@ template key when the branches merge (shipfastlabs/pun#255; see mago-codex's PAT
 conversion (`crates/pun-analyse/src/rules/types/convert.rs`) leaves a marked entry's key out of the key type too, so
 inside `if (isset($data['kind']))` the array reads `non-empty-array<TKey, mixed>&hasOffsetValue('kind', mixed~null)`.
 `crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it against PHPStan 2.3.5.
+
+## A constructor's readonly property types carry into instance methods
+
+`statement/class_like/method.rs`, `statement/class_like/mod.rs`, `statement/return.rs` and `artifacts.rs`: PHPStan's
+`ClassMethodHandler` merges a constructor's end scope with the scope of each of its `return` statements, and
+`MutatingScope::rememberConstructorScope()` keeps the types of the `$this->...` fetches whose properties are all native
+readonly (`isReadonlyPropertyFetch($expr, true)`), so a readonly property with a broad native type (`Closure`, `array`)
+reads with the constructor parameter's PHPDoc type in instance methods. Pun read the native type
+(shipfastlabs/pun#252). A class with a constructor and a non-static readonly property, its own or inherited, now
+analyses its static methods, then the constructor, then its instance methods and hooks, the same order the
+`property_initialization_observations` setting already used. `return.rs` records the constructor's `$this->...`
+locals at each `return` (`AnalysisArtifacts::constructor_return_locals`); `remember_constructor_scope()` joins them
+with the end scope when the body can complete, keeps a fetch present in every exit whose chain
+(`$this->inner->value`) is readonly at each step, and stores the result in
+`AnalysisArtifacts::constructor_readonly_properties`, which each instance method seeds its locals with. Nothing is kept
+below PHP 8.1 or for a class with custom serialization (`__sleep()`, `__serialize()`, `__unserialize()`, or
+`Serializable` with an `unserialize()`; PHPStan's `classHasCustomSerialization()` does not list `__wakeup()`), and a
+constructor that always throws keeps nothing. A mutable property keeps its declared type. Pun does not port the other
+expressions `rememberConstructorExpressions()` keeps (`class_exists()`, `function_exists()`, constant fetches) or the
+native expression types.
+
+`expression/assignment/property_assignment.rs`: the comparator's replacement for a literal assigned to a property of
+its type (`5` for `int`) widened the memoized `$this->count` to `int`; PHPStan keeps `5`, which the remembered
+constructor types (`0|5` after an early return) depend on.
+`crates/pun-analyse/tests/fixtures/coverage/readonly-constructor-scope` covers a readonly property, a `readonly class`,
+a mutable control, an early return, an always-throwing constructor, every serialization method, an inherited
+`unserialize()`, a promoted parent property, a nested readonly fetch and a call before the read against PHPStan 2.3.5.

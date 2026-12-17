@@ -1115,15 +1115,14 @@ where
     let has_constructor = members.iter().any(|member| {
         matches!(member, ClassLikeMember::Method(method) if method.name.value.eq_ignore_ascii_case(b"__construct"))
     });
-    let has_readonly_property = class_like_metadata
-        .properties
-        .iter()
-        .any(|(name, property)| {
-            property.flags.is_readonly()
-                && !property.flags.is_static()
-                && class_like_metadata.declaring_property_ids.get(name)
-                    == Some(&class_like_metadata.name)
-        });
+    // A readonly property may be declared on a parent class: `$this->count` of a promoted parent property is still
+    // remembered (isReadonlyPropertyFetch() reads the property's native reflection).
+    let has_readonly_property = class_like_metadata.declaring_property_ids.iter().any(|(name, declaring_class)| {
+        context
+            .codebase
+            .get_declaring_property(declaring_class.as_bytes(), name.as_bytes())
+            .is_some_and(|property| property.flags.is_readonly() && !property.flags.is_static())
+    });
     if !context
         .settings
         .property_initialization_observations
