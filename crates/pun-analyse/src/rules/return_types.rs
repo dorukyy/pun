@@ -84,6 +84,7 @@ pub(super) fn registry(
     registry.register_function_provider(super::array_chunk::ArrayChunk);
     registry.register_function_provider(super::array_fill::ArrayFill);
     registry.register_function_provider(super::proc_open::ProcOpen);
+    registry.register_function_provider(super::parse_str::ParseStr);
     registry.register_function_provider(super::compact::Compact);
     registry.register_function_provider(super::array_sum::ArraySum);
     registry.register_function_provider(super::current::Current);
