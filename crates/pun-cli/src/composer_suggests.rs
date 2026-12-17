@@ -19,6 +19,8 @@ use std::fmt::Write as _;
     reason = "one bool per command-line flag"
 )]
 pub(crate) struct SuggestsArgs {
+    #[command(flatten)]
+    pub(crate) taken: crate::composer::Taken,
     /// Only the suggestions of these packages.
     packages: Vec<String>,
     /// Group by suggesting package (the default).
@@ -70,9 +72,7 @@ pub(crate) fn run(a: &SuggestsArgs, globals: &Globals) -> Result<Exit> {
     let repo = if let Some(lock) = &project.lock {
         Repo::locked(lock, !a.no_dev)?
     } else {
-        let vendor =
-            pun_packages::install::dirs(&project.root.to_string_lossy(), &project.manifest).vendor;
-        Repo::installed(std::path::Path::new(&vendor))?
+        crate::composer::local_repository(&project, a.taken.no_plugins)?
     };
     let installed: Vec<View> = std::iter::once(root_view)
         .chain(platform.packages())

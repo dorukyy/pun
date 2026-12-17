@@ -231,6 +231,7 @@ For every command, before or after its name:
 | `-d`, `--working-dir=<dir>` | Run in `<dir>`. |
 | `-n`, `--no-interaction` | Ask nothing: `run-script` without a script name exits 2, `exec` without a binary lists the binaries. |
 | `-q`, `-v`, `--ansi`, `--no-cache`, ... | Composer's [global options](/docs/commands/install#composers-global-options). |
+| `--no-plugins`, `--no-scripts` | Taken by every command, as in Composer. A command that reads the installed packages loads no plugins with `--no-plugins` (see below). |
 
 `pun composer install`, `update`, `require`, `remove` and their aliases (`i`, `u`, `upgrade`, `r`, `rm`, `uninstall`) are the top-level commands.
 
@@ -278,7 +279,9 @@ A script also runs as `pun composer <script>`, or by a name from `scripts-aliase
 `licenses`, `check-platform-reqs`, `suggests`, `fund`, `show`, `outdated`, `depends` and `prohibits`:
 
 - Give the same result as Composer 2.11.2: the same packages, versions, licenses, platform verdicts, suggestions, funding links, latest versions and reasons, and the same exit codes. The output, text and `--format=json` alike, is Pun's own; the JSON keeps Composer's field names.
-- Read the installed packages from `vendor/composer/installed.json` (a package whose directory is gone doesn't count, as in Composer), or `composer.lock` under `--locked` (`--lock` for `check-platform-reqs`). `check-platform-reqs` reads the lock when nothing is installed.
+- Read the installed packages from `vendor/composer/installed.json`, or `composer.lock` under `--locked` (`--lock` for `check-platform-reqs`). `check-platform-reqs` reads the lock when nothing is installed, and reads installed.json under `--lock` too, as Composer does.
+- Leave out an installed package whose directory is gone, as Composer does: `vendor/<name>`, or the path installed.json records when an installer plugin loads. A plugin loads as Composer decides from `allow-plugins` (with Composer's errors for a plugin it blocks, and its warnings for one it skips), unless `--no-plugins`. Without `allow-plugins`, Composer reads the lock to decide, so a broken lock stops the command.
+- A lock without `packages-dev` stops a command that reads the dev packages from it, with Composer's error.
 - `check-platform-reqs` checks against the PHP that `pun install` reads (`PHP_BINARY`, else `php` on the `PATH`) and ignores `config.platform`, as Composer does. A requirement the root or a package provides counts as met by it.
 - `fund`, `show --latest`, `outdated` and `prohibits` (for a version the project doesn't have) ask the project's repositories for the packages they need only, all in one batch, through Composer's cache.
 - `show --latest` picks the newest version at the root's `minimum-stability` and stability flags (the installed version's stability under `prefer-stable`), skipping a version whose platform requirements this PHP doesn't meet.
