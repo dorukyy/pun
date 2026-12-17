@@ -7,7 +7,8 @@ type Error = (i64, String, String, Option<String>);
 
 // PHPStan 2.3.5's errors on `file` at level 6 (`expected`), and Pun's.
 fn errors(file: &str, expected: &str) -> (Vec<Error>, Vec<Error>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/property-annotation-over-real");
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/property-annotation-over-real");
     let oracle: Value =
         serde_json::from_slice(&std::fs::read(root.join(expected)).unwrap()).unwrap();
     let want = (oracle["errors"].as_array().unwrap().iter())
