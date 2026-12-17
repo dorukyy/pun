@@ -1,0 +1,45 @@
+---
+title: pun composer suggests
+description: Show the packages the dependencies suggest.
+sidebar:
+  label: suggests
+---
+
+Show the packages the dependencies suggest, as `composer suggests` does. Also runs as `pun composer suggest`.
+
+## Usage
+
+```bash
+pun composer suggests [packages]... [options]
+```
+
+```bash
+pun composer suggests
+pun composer suggests --all
+```
+
+## Options
+
+| Option | Description |
+| --- | --- |
+| `[packages]...` | Only the suggestions of these packages. |
+| `--by-package` | Group by suggesting package (the default). |
+| `--by-suggestion` | Group by suggested package. With `--by-package`, both. |
+| `-a`, `--all` | Include the suggestions of transitive dependencies. |
+| `--list` | List the suggested packages' names only. |
+| `--no-dev` | Leave out the suggestions of `require-dev` packages. |
+
+It also takes the [options of every `pun composer` command](/docs/commands/composer#options).
+
+## What happens
+
+- Gives the same result as Composer 2.11.2: the same suggestions and exit codes. The output is Pun's own.
+- Reads the installed packages from `vendor/composer/installed.json` (a package whose directory is gone doesn't count, as in Composer).
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The suggestions were shown. |
+| 1 | A package given isn't installed. |
+| 2 | Another error. |

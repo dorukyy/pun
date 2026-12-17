@@ -1,0 +1,43 @@
+---
+title: pun composer depends
+description: Show which packages require a package.
+sidebar:
+  label: depends
+---
+
+Show which packages require a package, as `composer depends` does. Also runs as `pun composer why`.
+
+## Usage
+
+```bash
+pun composer depends <package> [options]
+```
+
+```bash
+pun composer why psr/log
+pun composer why psr/log --tree
+```
+
+## Options
+
+| Option | Description |
+| --- | --- |
+| `<package>` | The package to inspect. |
+| `-r`, `--recursive` | Follow the dependents up to the root. |
+| `-t`, `--tree` | Show them as a tree (implies `--recursive`). |
+| `--locked` | Read `composer.lock` instead of the installed packages. |
+
+It also takes the [options of every `pun composer` command](/docs/commands/composer#options).
+
+## What happens
+
+- Gives the same result as Composer 2.11.2: the same packages, reasons and exit codes. The output is Pun's own.
+- Reads the installed packages from `vendor/composer/installed.json` (a package whose directory is gone doesn't count, as in Composer), or `composer.lock` under `--locked`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Dependents were found. |
+| 1 | No package depends on it, or no packages are installed while composer.json requires some. |
+| 2 | Another error. |

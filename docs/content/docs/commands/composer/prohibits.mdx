@@ -1,0 +1,44 @@
+---
+title: pun composer prohibits
+description: Show which packages keep a version of a package out.
+sidebar:
+  label: prohibits
+---
+
+Show which packages keep a version of a package out, as `composer prohibits` does. Also runs as `pun composer why-not`.
+
+## Usage
+
+```bash
+pun composer prohibits <package> <version> [options]
+```
+
+```bash
+pun composer why-not laravel/framework 12.0
+```
+
+## Options
+
+| Option | Description |
+| --- | --- |
+| `<package>` | The package to inspect. |
+| `<version>` | The version or constraint you expected to be installed. |
+| `-r`, `--recursive` | Follow the dependents up to the root. |
+| `-t`, `--tree` | Show them as a tree (implies `--recursive`). |
+| `--locked` | Read `composer.lock` instead of the installed packages. |
+
+It also takes the [options of every `pun composer` command](/docs/commands/composer#options).
+
+## What happens
+
+- Gives the same result as Composer 2.11.2: the same packages, reasons and exit codes. The output is Pun's own.
+- Reads the installed packages from `vendor/composer/installed.json` (a package whose directory is gone doesn't count, as in Composer), or `composer.lock` under `--locked`.
+- For a version the project doesn't have, asks the project's repositories for the packages it needs only, all in one batch, through Composer's cache.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Nothing keeps the version out, or it is already installed. |
+| 1 | Something keeps the version out, or no packages are installed while composer.json requires some. |
+| 2 | Another error. |

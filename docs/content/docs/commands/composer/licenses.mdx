@@ -1,0 +1,41 @@
+---
+title: pun composer licenses
+description: Show the license of each dependency.
+sidebar:
+  label: licenses
+---
+
+Show the license of each dependency, as `composer licenses` does.
+
+## Usage
+
+```bash
+pun composer licenses [options]
+```
+
+```bash
+pun composer licenses
+pun composer licenses --format=summary
+```
+
+## Options
+
+| Option | Description |
+| --- | --- |
+| `-f`, `--format=<format>` | `text` (default), `json` (Composer's fields: `name`, `version`, `license`, `dependencies`) or `summary` (the number of dependencies under each license). |
+| `--no-dev` | Leave out the `require-dev` packages. |
+| `--locked` | Read `composer.lock` instead of the installed packages. |
+
+It also takes the [options of every `pun composer` command](/docs/commands/composer#options).
+
+## What happens
+
+- Gives the same result as Composer 2.11.2: the same packages, versions and licenses. The output, text and `--format=json` alike, is Pun's own; the JSON keeps Composer's field names.
+- Reads the installed packages from `vendor/composer/installed.json` (a package whose directory is gone doesn't count, as in Composer), or `composer.lock` under `--locked`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The licenses were shown. |
+| 2 | An unknown `--format`, or another error. |
