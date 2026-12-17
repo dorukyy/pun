@@ -34,6 +34,8 @@ pub(crate) fn run(a: &LicensesArgs, globals: &Globals) -> Result<Exit> {
         package: &root_package,
         data: &root_data,
     };
+    // Composer opens the local repository whatever the command reads (`Factory::createComposer`).
+    let installed = crate::composer::local_repository(&project, a.taken.no_plugins)?;
     let repo = if a.locked {
         let Some(lock) = &project.lock else {
             bail!(
@@ -42,7 +44,7 @@ pub(crate) fn run(a: &LicensesArgs, globals: &Globals) -> Result<Exit> {
         };
         Repo::locked(lock, !a.no_dev)?
     } else {
-        crate::composer::local_repository(&project, a.taken.no_plugins)?
+        installed
     };
     let mut packages: Vec<View> = if !a.locked && a.no_dev {
         (repo.required_by(&root_package, false).into_iter())

@@ -69,10 +69,12 @@ pub(crate) fn run(a: &SuggestsArgs, globals: &Globals) -> Result<Exit> {
         )?,
         Origin::Platform,
     )?;
+    // Composer opens the local repository whatever the command reads (`Factory::createComposer`).
+    let local = crate::composer::local_repository(&project, a.taken.no_plugins)?;
     let repo = if let Some(lock) = &project.lock {
         Repo::locked(lock, !a.no_dev)?
     } else {
-        crate::composer::local_repository(&project, a.taken.no_plugins)?
+        local
     };
     let installed: Vec<View> = std::iter::once(root_view)
         .chain(platform.packages())

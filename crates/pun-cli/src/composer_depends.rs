@@ -93,6 +93,8 @@ fn run(
     let root = pun_packages::installed::root(&project.manifest, &project.root, &env);
     let (root, _) = root_package(&project.manifest, &root)?;
 
+    // Composer opens the local repository whatever the command reads (`Factory::createComposer`).
+    let local = crate::composer::local_repository(&project, taken.no_plugins)?;
     let (repo, overrides) = if locked {
         let Some(lock) = &project.lock else {
             bail!("A valid composer.lock file is required to run this command with --locked");
@@ -102,7 +104,7 @@ fn run(
             lock.settings.get("platform-overrides").cloned(),
         )
     } else {
-        let repo = crate::composer::local_repository(&project, taken.no_plugins)?;
+        let repo = local;
         if repo.is_empty() && (!root.requires.is_empty() || !root.dev_requires.is_empty()) {
             println!(
                 "No dependencies installed. Try running composer install or update, or use --locked."

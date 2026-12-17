@@ -417,10 +417,14 @@ impl ComposerArgs {
 pub(crate) fn run(a: ComposerArgs) -> Result<Exit> {
     let globals = a.globals;
     // Under -q Composer prints only errors. `run-script`, `exec` and a script's own command keep the scripts'
-    // warnings and the failed binary's line, and silence the rest themselves.
+    // warnings and the failed binary's line, and silence the rest themselves; `config` prints a setting's value
+    // under -q too, as Composer writes it at its quiet verbosity.
     if !matches!(
         a.cmd,
-        ComposerCmd::RunScript(_) | ComposerCmd::Exec(_) | ComposerCmd::Other(_)
+        ComposerCmd::RunScript(_)
+            | ComposerCmd::Exec(_)
+            | ComposerCmd::Other(_)
+            | ComposerCmd::Config(_)
     ) {
         silence();
     }
