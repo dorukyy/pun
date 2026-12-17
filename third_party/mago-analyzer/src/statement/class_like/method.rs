@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use mago_allocator::Arena;
 use mago_codex::context::ScopeContext;
 use mago_word::ascii_lowercase_word;
@@ -95,6 +97,18 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Method<'arena> {
 
             method_block_context.flags.set_collect_initializations(true);
 
+            // PHPStan's rememberConstructorScope: instance methods and hooks read a readonly property with
+            // the types its constructor assignments were given.
+            if !self.is_static() && lowercase_method_name.as_bytes() != b"__construct" {
+                for ((class_name, access_id), ty) in &artifacts.constructor_readonly_properties {
+                    if *class_name == class_like_metadata.name {
+                        method_block_context
+                            .locals
+                            .insert(*access_id, Rc::clone(ty));
+                    }
+                }
+            }
+
             let track_markers = !context.settings.property_initialization_observations.is_empty();
             let constructor = lowercase_method_name.as_bytes() == b"__construct";
             if track_markers && !constructor && !self.is_static() {
@@ -129,6 +143,28 @@ impl<'ast, 'arena> Analyzable<'ast, 'arena> for Method<'arena> {
                         && context.codebase.method_exists(class, b"unserialize"));
                 if !custom_serialization {
                     block_context.variable_state.property_initializations = crate::property_initialization::join(exits);
+                }
+            }
+
+            if constructor {
+                for (property_name, property) in &class_like_metadata.properties {
+                    if !property.flags.is_readonly()
+                        || property.flags.is_static()
+                        || class_like_metadata
+                            .declaring_property_ids
+                            .get(property_name)
+                            != Some(&class_like_metadata.name)
+                    {
+                        continue;
+                    }
+                    let name = property_name.as_bytes();
+                    let name = name.strip_prefix(b"$").unwrap_or(name);
+                    let access_id = concat_word!(b"$this->", name);
+                    if let Some(ty) = method_block_context.locals.get(&access_id) {
+                        artifacts
+                            .constructor_readonly_properties
+                            .insert((class_like_metadata.name, access_id), Rc::clone(ty));
+                    }
                 }
             }
 

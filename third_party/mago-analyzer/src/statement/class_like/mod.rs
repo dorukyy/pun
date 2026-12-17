@@ -1112,9 +1112,27 @@ where
     let mut block_context = BlockContext::new(scope, context.settings.register_super_globals);
 
     let mut ordered_members: Vec<_> = members.iter().collect();
-    if !context.settings.property_initialization_observations.is_empty() {
+    let has_constructor = members.iter().any(|member| {
+        matches!(member, ClassLikeMember::Method(method) if method.name.value.eq_ignore_ascii_case(b"__construct"))
+    });
+    let has_readonly_property = class_like_metadata
+        .properties
+        .iter()
+        .any(|(name, property)| {
+            property.flags.is_readonly()
+                && !property.flags.is_static()
+                && class_like_metadata.declaring_property_ids.get(name)
+                    == Some(&class_like_metadata.name)
+        });
+    if !context
+        .settings
+        .property_initialization_observations
+        .is_empty()
+        || (has_constructor && has_readonly_property)
+    {
         // ClassLikeHandler: static methods, constructor, then instance methods/hooks.
-        // This opt-in ordering never invokes a method body a second time.
+        // This ordering never invokes a method body a second time. A constructor runs before instance
+        // methods so its readonly property fetches can be remembered for them (PHPStan rememberConstructorScope).
         ordered_members.sort_by_key(|member| match member {
             ClassLikeMember::Method(method) if method.is_static() => 0,
             ClassLikeMember::Method(method) if method.name.value.eq_ignore_ascii_case(b"__construct") => 1,
