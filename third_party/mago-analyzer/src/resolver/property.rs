@@ -87,6 +87,8 @@ pub struct PropertyResolutionResult {
     pub has_ambiguous_path: bool,
     pub has_error_path: bool,
     pub has_invalid_path: bool,
+    /// True when a dynamic selector's own type is not only constant strings, so the read is mixed.
+    pub has_invalid_selector: bool,
     pub encountered_null: bool,
     pub encountered_mixed: bool,
     pub has_possibly_defined_property: bool,
@@ -145,6 +147,13 @@ where
         report_redundant_nullsafe(context, operator_span, object_expression, &object_type, false);
     }
 
+    // PropertyFetchHandler::composeResult() reads a dynamic name without constant strings as mixed. A nullsafe fetch on
+    // a null receiver is null before its name is read (NullsafePropertyFetchHandler).
+    let reads_name = !(is_null_safe && is_all_null);
+    if reads_name && crate::resolver::selector::has_no_constant_name(property_selector, artifacts) {
+        result.has_invalid_selector = true;
+    }
+
     let mut property_names = Vec::new();
     for selector in selectors {
         if selector.is_dynamic() {
@@ -155,6 +164,7 @@ where
             property_names.push(concat_word!("$", &name));
         } else {
             result.has_invalid_path = true;
+            result.has_invalid_selector |= reads_name;
         }
     }
 
@@ -1323,17 +1333,9 @@ where
             return None;
         }
 
-        if class_metadata.flags.allows_dynamic_properties() {
-            if !for_assignment && !block_context.flags.inside_isset() {
-                report_possibly_non_existent_property(
-                    context,
-                    object.get_id(),
-                    prop_name,
-                    selector.span(),
-                    object_expr.span(),
-                );
-            }
-
+        // Pun: a read of a property an `#[AllowDynamicProperties]` class lacks has no property reflection in PHPStan,
+        // so it falls through to the ErrorType read below; only a write resolves here.
+        if class_metadata.flags.allows_dynamic_properties() && for_assignment {
             return Some(ResolvedProperty {
                 lookup_class: None,
                 property_span: None,
