@@ -5430,3 +5430,18 @@ it, with an unknown offset, a read offset, the next offset, `array_key_last()` a
 `artifacts.rs` `offset_write_holder_types` keeps the written array's type before the write, by the root expression's
 span, since `expression_types` holds the type after it: pun-lint's AddParamFromDimFetchKeyUseRector port reads it, as
 Rector reads `$list` in `$list[$key] = 3` before the assignment, so it still types `$key` as `int` for a list.
+
+## A foreach that exits on a bad value narrows its array
+
+`statement/loop/foreach.rs` `narrow_by_loop_exits()`: a loop that checks every value and returns or throws on a bad one
+(`foreach ($values as $value) { if (! is_string($value)) { return; } }`) kept `array<string, int|string>` after the
+loop, so passing the array on reported `argument.type` (shipfastlabs/pun#256). PHPStan's ForeachHandler rewrites the
+iterated array with the union of the value variable's types at the body's end and at each `continue` (with a key
+variable, `$array[$key]` unless the value variable is narrower, and the key type from the key variable), when no `break`
+leaves the loop, neither variable is reassigned in the body, and the array is a non-constant array. The rewrite applies
+to a foreach over a variable or property with plain key and value variables, not by reference; the loop now tracks its
+assignment targets for it, and a body that writes the iterated array is left to the entry rewrite of
+`assignments_only_target_current_entry()`. `crates/pun-analyse/tests/fixtures/coverage/foreach-exit-narrowing` covers it
+against PHPStan 2.3.5, with `throw`, `return` and `exit`, a key, a narrowed key, a property, a list and a nullable
+value; `break`, `continue`, a check on some values only, reassigned value and key variables, a shape and an `iterable`
+keep their type; a by-reference value and a write to the array keep their existing rewrites.
