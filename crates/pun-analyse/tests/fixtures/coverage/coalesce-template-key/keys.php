@@ -57,3 +57,18 @@ function intKeys(array $data): mixed
 
     return $first;
 }
+
+/**
+ * @template TKey of array-key
+ * @param array<TKey, mixed> $data
+ * @return array<mixed>
+ */
+function writeKind(array $data, bool $c): array
+{
+    if ($c) {
+        $data['kind'] = 1;
+    }
+    \PHPStan\dumpType($data);
+
+    return $data;
+}

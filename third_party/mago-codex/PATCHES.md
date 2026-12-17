@@ -1669,5 +1669,7 @@ two branches was `array<'kind'|TKey, mixed>`, and a copy built from it no longer
 `array<TKey, mixed>&hasOffsetValue('kind', mixed)`, and its union with the array before the check is
 `array<TKey, mixed>`. The literal key is no longer added when the key type holds a template whose bound can hold it.
 `crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it, with an `int`-bound template as a
-control, against PHPStan 2.3.5. A plain `if (isset($data['kind']))` without `??` still dumps `'kind'|TKey` after
-the `if`; it is merged on another path.
+control, against PHPStan 2.3.5. A write such as `if ($c) { $data['kind'] = 1; }` does make the key type `'kind'|TKey`
+in PHPStan, so `mago-analyzer`'s `expression/assignment/array_assignment.rs` adds a written literal key to such a
+template key itself; the fixture's `writeKind()` covers it. A plain `if (isset($data['kind']))` without `??` still
+dumps `'kind'|TKey` after the `if`; it is merged on another path.

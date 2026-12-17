@@ -648,6 +648,7 @@ where
                     },
                     TArray::Keyed(keyed_array) => {
                         *has_matching_item = true;
+                        add_written_key_to_template_key(context, keyed_array, &array_key);
 
                         if let Some(known_items) = keyed_array.known_items.as_mut().map(Arc::make_mut) {
                             if let Some((pu, entry)) = known_items.get_mut(&array_key) {
@@ -678,6 +679,29 @@ where
     }
 
     atomic_type
+}
+
+/// Pun: writing `$data['kind']` on `array<TKey, V>` makes the key type `'kind'|TKey` in PHPStan. The combiner no
+/// longer adds a known entry's key to a template key that can hold it, since an `isset()` or `??` entry is one of the
+/// `TKey` keys, so the write adds the key to the parameters here (shipfastlabs/pun#255).
+fn add_written_key_to_template_key<A>(context: &Context<'_, '_, A>, keyed_array: &mut TKeyedArray, key: &ArrayKey)
+where
+    A: Arena,
+{
+    let Some((key_parameter, _)) = keyed_array.parameters.as_mut() else {
+        return;
+    };
+
+    if !combiner::template_key_may_hold(key_parameter, key, context.codebase) {
+        return;
+    }
+
+    *key_parameter = Arc::new(combine_union_types(
+        key_parameter,
+        &key.to_union(),
+        context.codebase,
+        context.settings.combiner_options(),
+    ));
 }
 
 fn breaks_list(key_type: &TUnion) -> bool {

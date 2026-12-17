@@ -28,6 +28,13 @@
    "identifier": "phpstan.dumpType",
    "message": "Dumped type: array<TKey of int (function CoalesceTemplateKey\\intKeys(), argument), mixed>",
    "tip": null
+  },
+  {
+   "file": "keys.php",
+   "line": 71,
+   "identifier": "phpstan.dumpType",
+   "message": "Dumped type: array<'kind'|TKey of (int|string) (function CoalesceTemplateKey\\writeKind(), argument), mixed>",
+   "tip": null
   }
  ]
 }

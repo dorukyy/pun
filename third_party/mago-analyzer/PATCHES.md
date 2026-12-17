@@ -5430,3 +5430,13 @@ it, with an unknown offset, a read offset, the next offset, `array_key_last()` a
 `artifacts.rs` `offset_write_holder_types` keeps the written array's type before the write, by the root expression's
 span, since `expression_types` holds the type after it: pun-lint's AddParamFromDimFetchKeyUseRector port reads it, as
 Rector reads `$list` in `$list[$key] = 3` before the assignment, so it still types `$key` as `int` for a list.
+
+## A literal-key write adds its key to a template key type
+
+`expression/assignment/array_assignment.rs` `update_atomic_given_key()` now calls `add_written_key_to_template_key()`
+when it writes a literal key into a keyed array whose key type holds a template that can hold the key. mago-codex's
+combiner no longer adds a known entry's key to such a template key, since the entry that `$data['kind'] ?? null` adds
+is one of the `TKey` keys (shipfastlabs/pun#255). A write is not: after `if ($c) { $data['kind'] = 1; }` on
+`array<TKey, mixed>` PHPStan gives `array<'kind'|TKey, mixed>`, and without this the write lost `'kind'`.
+`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it in `writeKind()`, with the `??` reads as
+controls, against PHPStan 2.3.5.
