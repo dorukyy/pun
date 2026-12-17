@@ -119,6 +119,9 @@ CASES = [
     ('locked-invalid-lock', {'composer.json': j({**ROOT_JSON, 'config': {'allow-plugins': {'acme/x': True}}}), 'composer.lock': '{"packages": [\n'}, ['licenses', '--locked']),
     ('locked-lock-without-packages', {'composer.json': j(ROOT_JSON), 'composer.lock': '{}\n'}, ['licenses', '--locked']),
     ('locked-without-lock', {'composer.json': j(ROOT_JSON)}, ['licenses', '--locked']),
+    # Composer opens the local repository under --locked too: a broken installed.json stops it.
+    ('locked-installed-invalid-json', {'composer.json': j(ROOT_JSON), 'composer.lock': lock([ALPHA], []),
+                                       'vendor/composer/installed.json': '{"packages": [\n'}, ['licenses', '--locked']),
     ('locked-without-packages-dev', {'composer.json': j(ROOT_JSON), 'composer.lock': lock([ALPHA], None)}, ['licenses', '--locked']),
     ('locked-without-packages-dev-no-dev', {'composer.json': j(ROOT_JSON), 'composer.lock': lock([ALPHA], None)}, ['licenses', '--locked', '--no-dev']),
     # Composer's global options.

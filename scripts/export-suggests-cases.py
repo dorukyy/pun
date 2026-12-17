@@ -108,6 +108,8 @@ CASES = [
     ('lock-platform-overrides', lock_project(**{'platform-overrides': {'ext-nope': '2.0'}}), ['suggests']),
     ('lock-over-vendor', {**lock_project(packages=(GAMMA,), packages_dev=()), **installed(ALPHA)}, ['suggests', '--all']),
     # A lock that isn't JSON (read as the lock, not for allow-plugins, which is set).
+    # The lock is what suggests reads, but Composer opens the local repository first: a broken one stops it.
+    ('lock-installed-invalid-json', {**lock_project(), 'vendor/composer/installed.json': '{"packages": [\n'}, ['suggests']),
     ('lock-invalid-json', {'composer.json': j({**ROOT_JSON, 'config': {'allow-plugins': {'acme/x': True}}}), 'composer.lock': '{"packages": [\n'}, ['suggests']),
     # Composer's warning about a root version it can't find.
     ('root-version-guessed', vendor_project(), ['suggests'], {'COMPOSER_ROOT_VERSION': None}),

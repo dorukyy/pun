@@ -511,6 +511,28 @@
    ]
   },
   {
+   "name": "locked-installed-invalid-json",
+   "files": {
+    "composer.json": "{\n    \"name\": \"acme/app\",\n    \"license\": \"MIT\"\n}\n",
+    "composer.lock": "{\n    \"content-hash\": \"x\",\n    \"packages\": [\n        {\n            \"name\": \"acme/alpha\",\n            \"version\": \"1.2.3\",\n            \"version_normalized\": \"1.2.3.0\",\n            \"type\": \"library\",\n            \"license\": [\n                \"MIT\"\n            ],\n            \"homepage\": \"https://alpha.example\"\n        }\n    ],\n    \"packages-dev\": []\n}\n",
+    "vendor/composer/installed.json": "{\"packages\": [\n"
+   },
+   "args": [
+    "licenses",
+    "--locked"
+   ],
+   "exit": 1,
+   "stdout": "",
+   "stderr": "",
+   "message": [
+    "Invalid repository data in {dir}/vendor/composer/installed.json, packages could not be loaded: [Seld\\JsonLint\\ParsingException] \"{dir}/vendor/composer/installed.json\" does not contain valid JSON",
+    "Parse error on line 1:",
+    "{\"packages\": [",
+    "-------------^",
+    "Expected one of: 'STRING', 'NUMBER', 'NULL', 'TRUE', 'FALSE', '{', '[', ']'"
+   ]
+  },
+  {
    "name": "locked-without-packages-dev",
    "files": {
     "composer.json": "{\n    \"name\": \"acme/app\",\n    \"license\": \"MIT\"\n}\n",
