@@ -5430,3 +5430,16 @@ it, with an unknown offset, a read offset, the next offset, `array_key_last()` a
 `artifacts.rs` `offset_write_holder_types` keeps the written array's type before the write, by the root expression's
 span, since `expression_types` holds the type after it: pun-lint's AddParamFromDimFetchKeyUseRector port reads it, as
 Rector reads `$list` in `$list[$key] = 3` before the assignment, so it still types `$key` as `int` for a list.
+
+## `is_string()` of a plain `callable`
+
+`reconciler/simple_assertion_reconciler.rs` `intersect_string()`: a plain `callable` narrowed by `is_string()` is
+`callable-string`, as PHPStan's `TypeCombinator::intersect()` of `callable` and `string` gives, so `(bool) $callable`
+is `true`. Upstream gave a derived `string&callable` intersection, which Pun describes as `mixed`. A callable with a
+signature keeps the derived intersection. A string assertion passes only an explicit non-falsy accessory
+(`has_non_falsy_accessory()`), so `is_callable()` of a string gives `callable-string`, not
+`callable-string&non-falsy-string`; the `did_remove_type` check counts a callable assertion as truthy, since the
+assertion no longer passes the implied guarantee. `reconciler/macros.rs` builds its sample callable string without
+an explicit accessory. `external/protocol.rs` encodes `TString::is_truthy_implied` as flag bit 5 and decodes it, so
+a callable string round-trips.
+`crates/pun-analyse/tests/callable_string_intersections.rs` covers it against PHPStan 2.3.5 at level 9.
