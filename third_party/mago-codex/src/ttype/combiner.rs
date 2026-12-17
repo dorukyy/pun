@@ -1781,8 +1781,25 @@ fn adjust_keyed_array_parameters(
     existing_key_param: &mut TUnion,
 ) {
     *existing_value_param = combine_union_types(existing_value_param, entry_type, codebase, options.nested());
+    if template_key_may_hold(existing_key_param, key, codebase) {
+        return;
+    }
+
     let new_key_type = key.to_union();
     *existing_key_param = combine_union_types(existing_key_param, &new_key_type, codebase, options.nested());
+}
+
+/// Pun: a known entry of `array<TKey, V>`, such as the `'kind'` that `isset($data['kind'])` or `$data['kind'] ?? null`
+/// adds, is one of the `TKey` keys. PHPStan types it as `array<TKey, V>&hasOffsetValue('kind', V)`, and the union with
+/// the array before the check is `array<TKey, V>` again, so the entry's literal key is not added to a template key
+/// whose bound can hold it (shipfastlabs/pun#255). A write such as `$data['kind'] = 1` does change the key type to
+/// `'kind'|TKey` in PHPStan; the array assignment adds that key itself, with this same test.
+pub fn template_key_may_hold(key_param: &TUnion, key: &ArrayKey, codebase: &CodebaseMetadata) -> bool {
+    let key_type = key.to_union();
+    key_param.types.iter().any(|atomic| {
+        matches!(atomic, TAtomic::GenericParameter(parameter)
+            if union_comparator::can_expression_types_be_identical(codebase, &key_type, &parameter.constraint, false, false))
+    })
 }
 
 fn flush_sealed_keyed_arrays_into_combination(

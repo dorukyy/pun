@@ -1659,3 +1659,17 @@ already went through `merge_return_type_with_native()`; it is renamed `merge_doc
 `scanner/ttype.rs`, and a `@param` tag in a host or vendored file now goes through it too.
 `crates/pun-analyse/tests/fixtures/coverage/param-native-union` covers it, with a nullable native type and a PHPDoc
 type that describes every native member as controls, against PHPStan 2.3.5.
+
+## A known entry of a template-keyed array does not add its key to the template
+
+`ttype/combiner.rs` `adjust_keyed_array_parameters()`: folding a known entry back into the array's parameters added
+the entry's literal key to the key type, so after `$data['kind'] ?? null` on `array<TKey, mixed>` the union of the
+two branches was `array<'kind'|TKey, mixed>`, and a copy built from it no longer fitted `array<TKey, mixed>`
+(shipfastlabs/pun#255). The entry is one of the `TKey` keys: PHPStan types the checked branch as
+`array<TKey, mixed>&hasOffsetValue('kind', mixed)`, and its union with the array before the check is
+`array<TKey, mixed>`. The literal key is no longer added when the key type holds a template whose bound can hold it.
+`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it, with an `int`-bound template as a
+control, against PHPStan 2.3.5. A write such as `if ($c) { $data['kind'] = 1; }` does make the key type `'kind'|TKey`
+in PHPStan, so `mago-analyzer`'s `expression/assignment/array_assignment.rs` adds a written literal key to such a
+template key itself; the fixture's `writeKind()` covers it. A plain `if (isset($data['kind']))` without `??` still
+dumps `'kind'|TKey` after the `if`; it is merged on another path.

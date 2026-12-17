@@ -5445,3 +5445,13 @@ assignment targets for it, and a body that writes the iterated array is left to 
 against PHPStan 2.3.5, with `throw`, `return` and `exit`, a key, a narrowed key, a property, a list and a nullable
 value; `break`, `continue`, a check on some values only, reassigned value and key variables, a shape and an `iterable`
 keep their type; a by-reference value and a write to the array keep their existing rewrites.
+
+## A literal-key write adds its key to a template key type
+
+`expression/assignment/array_assignment.rs` `update_atomic_given_key()` now calls `add_written_key_to_template_key()`
+when it writes a literal key into a keyed array whose key type holds a template that can hold the key. mago-codex's
+combiner no longer adds a known entry's key to such a template key, since the entry that `$data['kind'] ?? null` adds
+is one of the `TKey` keys (shipfastlabs/pun#255). A write is not: after `if ($c) { $data['kind'] = 1; }` on
+`array<TKey, mixed>` PHPStan gives `array<'kind'|TKey, mixed>`, and without this the write lost `'kind'`.
+`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it in `writeKind()`, with the `??` reads as
+controls, against PHPStan 2.3.5.
