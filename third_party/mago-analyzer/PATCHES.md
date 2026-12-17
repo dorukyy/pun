@@ -5477,7 +5477,7 @@ type with no `null` added, as PHPStan does. A nullsafe or null receiver still ad
 
 `resolver/property.rs` marks with `has_invalid_selector` a dynamic selector whose own type, before the string
 coercion `resolve_member_selector()` applies, has no constant strings by `observations.rs`'s `constant_strings()`
-(`resolver/selector.rs`'s `has_no_constant_name()`)
+(`resolver/selector.rs`'s `dynamic_constant_names()` is empty)
 (`$this->$n` with `$n = 1`, `'name'|null`, a template bounded by `'name'|null`, or a template bounded by a template
 bounded by `'name'`), and the read adds `mixed` for it:
 composeResult() reads a name that getConstantStrings() does not cover as `MixedType`. A nullsafe fetch on a receiver that is only `null` stays `null`,
@@ -5494,6 +5494,15 @@ on the isset-success edge of `??` too (see "Property fetches after `??`"), keepi
 receiver (`?Open $o`), the isset reconciliation of `$o` dropped the stored fetch, and the right-hand edge's `null`
 was then its only value, so `$v = $o->missing; if ($v === null)` read as always true and `no-always-true-if` removed
 the guard (`skip_undefined_property_nullable_coalesced.php.inc`).
+
+A read now resolves a dynamic name only through those constant strings (`dynamic_constant_names()`), as
+`resolver/method.rs` already calls one: `__benevolent<'name'|int>` reads `name`, `U of T&'name'` and `T&'name'` read
+`name`, and `T&Foo::class` reads `$Foo`, where the coerced selector cast `int` to a string, lost the intersection
+member, and read `mixed`. Assignments keep the coerced selector. A nullsafe fetch on a receiver that is only `null`
+returns `null` before the name resolves, so `$null?->{$string}` is `null`, not `mixed`.
+
+Not changed: Pun's AccessPropertiesRule port (`crates/pun-analyse/src/rules/types/access.rs`) reports
+`property.notFound` only for an identifier name, while PHPStan also reports it for each constant string of a dynamic one.
 
 Not changed: on a class with `__get` and no `@property` tag for the name, PHPStan also gives `ErrorType`, but the read
 stays `mixed` here. Mago's prelude gives `stdClass` a `__get`, so that path cannot tell a universal object crate
