@@ -1311,7 +1311,7 @@ impl Checker<'_, '_> {
                 if s.is_numeric && s.decimal_integer != Some(true) {
                     accessories.push(Accessory::NumericString);
                 }
-                if s.is_truthy {
+                if s.has_non_falsy_accessory() {
                     accessories.push(Accessory::NonFalsyString);
                 } else if s.has_non_empty_accessory() {
                     accessories.push(Accessory::NonEmptyString);
@@ -1336,6 +1336,9 @@ impl Checker<'_, '_> {
                             Accessory::LowercaseString
                                 | Accessory::UppercaseString
                                 | Accessory::DecimalIntString { .. }
+                                | Accessory::LiteralString
+                                | Accessory::NonEmptyString
+                                | Accessory::NonFalsyString
                         )
                         .then_some(Type::Accessory(accessory))
                     }));
