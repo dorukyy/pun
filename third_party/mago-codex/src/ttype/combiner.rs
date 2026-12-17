@@ -1177,12 +1177,15 @@ fn scrape_type_properties(
                                         );
 
                                         let item_type = if earlier_may_hold_key {
-                                            combine_union_types(
+                                            let mut item_type = combine_union_types(
                                                 existing_value_param,
                                                 &candidate_item_type,
                                                 codebase,
                                                 options.nested(),
-                                            )
+                                            );
+                                            let offset = crate::ttype::flags::UnionFlags::TEMPLATE_KEY_OFFSET;
+                                            item_type.flags.set(offset, candidate_item_type.flags.contains(offset));
+                                            item_type
                                         } else {
                                             candidate_item_type
                                         };
@@ -1781,7 +1784,9 @@ fn adjust_keyed_array_parameters(
     existing_key_param: &mut TUnion,
 ) {
     *existing_value_param = combine_union_types(existing_value_param, entry_type, codebase, options.nested());
-    if template_key_may_hold(existing_key_param, key, codebase) {
+    if entry_type.flags.contains(crate::ttype::flags::UnionFlags::TEMPLATE_KEY_OFFSET)
+        && template_key_may_hold(existing_key_param, key, codebase)
+    {
         return;
     }
 
@@ -1789,12 +1794,12 @@ fn adjust_keyed_array_parameters(
     *existing_key_param = combine_union_types(existing_key_param, &new_key_type, codebase, options.nested());
 }
 
-/// Pun: a known entry of `array<TKey, V>`, such as the `'kind'` that `isset($data['kind'])` or `$data['kind'] ?? null`
-/// adds, is one of the `TKey` keys. PHPStan types it as `array<TKey, V>&hasOffsetValue('kind', V)`, and the union with
-/// the array before the check is `array<TKey, V>` again, so the entry's literal key is not added to a template key
-/// whose bound can hold it (shipfastlabs/pun#255). A write such as `$data['kind'] = 1` does change the key type to
-/// `'kind'|TKey` in PHPStan; the array assignment adds that key itself, with this same test.
-pub fn template_key_may_hold(key_param: &TUnion, key: &ArrayKey, codebase: &CodebaseMetadata) -> bool {
+/// Pun: the `'kind'` entry that `isset($data['kind'])` or `$data['kind'] ?? null` adds to `array<TKey, V>` is one of
+/// the `TKey` keys. PHPStan types it as `array<TKey, V>&hasOffsetValue('kind', V)`, and the union with the array before
+/// the check is `array<TKey, V>` again, so the reconciler marks such an entry `TEMPLATE_KEY_OFFSET` and its literal key
+/// is not added to a template key whose bound can hold it (shipfastlabs/pun#255). Any other entry, from a write, a
+/// shape or `+`, adds its key: PHPStan gives `array<'kind'|TKey, V>`.
+fn template_key_may_hold(key_param: &TUnion, key: &ArrayKey, codebase: &CodebaseMetadata) -> bool {
     let key_type = key.to_union();
     key_param.types.iter().any(|atomic| {
         matches!(atomic, TAtomic::GenericParameter(parameter)

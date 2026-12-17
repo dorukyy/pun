@@ -5446,12 +5446,12 @@ against PHPStan 2.3.5, with `throw`, `return` and `exit`, a key, a narrowed key,
 value; `break`, `continue`, a check on some values only, reassigned value and key variables, a shape and an `iterable`
 keep their type; a by-reference value and a write to the array keep their existing rewrites.
 
-## A literal-key write adds its key to a template key type
+## An `isset()` or `??` entry on a template-keyed array is marked as one of the template's keys
 
-`expression/assignment/array_assignment.rs` `update_atomic_given_key()` now calls `add_written_key_to_template_key()`
-when it writes a literal key into a keyed array whose key type holds a template that can hold the key. mago-codex's
-combiner no longer adds a known entry's key to such a template key, since the entry that `$data['kind'] ?? null` adds
-is one of the `TKey` keys (shipfastlabs/pun#255). A write is not: after `if ($c) { $data['kind'] = 1; }` on
-`array<TKey, mixed>` PHPStan gives `array<'kind'|TKey, mixed>`, and without this the write lost `'kind'`.
-`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it in `writeKind()`, with the `??` reads as
-controls, against PHPStan 2.3.5.
+`reconciler/simple_assertion_reconciler.rs` `reconcile_has_array_key()` and `reconcile_has_nonnull_entry_for_key()`
+mark the known entry they add to a keyed array whose key type holds a template with mago-codex's
+`UnionFlags::TEMPLATE_KEY_OFFSET` (`template_key_offset()`), so the combiner does not add the entry's literal key to the
+template key when the branches merge (shipfastlabs/pun#255; see mago-codex's PATCHES.md). pun-analyse's type
+conversion (`crates/pun-analyse/src/rules/types/convert.rs`) leaves a marked entry's key out of the key type too, so
+inside `if (isset($data['kind']))` the array reads `non-empty-array<TKey, mixed>&hasOffsetValue('kind', mixed~null)`.
+`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it against PHPStan 2.3.5.

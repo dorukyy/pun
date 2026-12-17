@@ -56,6 +56,7 @@ use mago_codex::ttype::get_union_from_integer;
 use mago_codex::ttype::intersect_union_types;
 use mago_codex::ttype::shared::EMPTY_STRING_ATOMIC;
 use mago_codex::ttype::shared::MIXED_KEYED_ARRAY_ATOMIC;
+use mago_codex::ttype::flags::UnionFlags;
 use mago_codex::ttype::union::TUnion;
 use mago_codex::ttype::wrap_atomic;
 use mago_php_version::PHPVersion;
@@ -2562,9 +2563,9 @@ where
                             *non_empty = true;
                             *known_item = (false, known_item.1.clone());
                         }
-                    } else if let Some((_, value_param)) = parameters {
+                    } else if let Some((key_param, value_param)) = parameters {
                         *non_empty = true;
-                        known_items.insert(key_name, (false, (**value_param).clone()));
+                        known_items.insert(key_name, (false, template_key_offset(key_param, (**value_param).clone())));
                     } else {
                         continue;
                     }
@@ -2577,7 +2578,8 @@ where
                         false,
                     ) {
                         *non_empty = true;
-                        *known_items = Some(KnownItems::from_iter([(key_name, (false, (**value_param).clone()))]).into());
+                        let value = template_key_offset(key_param, (**value_param).clone());
+                        *known_items = Some(KnownItems::from_iter([(key_name, (false, value))]).into());
                     } else {
                         continue;
                     }
@@ -2677,6 +2679,17 @@ where
     new_var_type
 }
 
+/// Pun: an entry that `isset()`, `??` or `array_key_exists()` adds to an array with a template key type is one of the
+/// template's keys (PHPStan's `hasOffsetValue()`), so mago-codex's combiner does not add its literal key to the
+/// template key when it folds the entry back into the parameters (shipfastlabs/pun#255).
+fn template_key_offset(key_param: &TUnion, mut value: TUnion) -> TUnion {
+    if key_param.types.iter().any(|atomic| matches!(atomic, TAtomic::GenericParameter(_))) {
+        value.flags.insert(UnionFlags::TEMPLATE_KEY_OFFSET);
+    }
+
+    value
+}
+
 fn require_list_elements_before(known_elements: &mut BTreeMap<usize, (bool, TUnion)>, index: usize) {
     for (_, (optional, _)) in known_elements.range_mut(..index) {
         *optional = false;
@@ -2716,9 +2729,9 @@ where
                         } else if known_item.1 != nonnull {
                             known_item.1 = nonnull;
                         }
-                    } else if let Some((_, value_param)) = parameters {
+                    } else if let Some((key_param, value_param)) = parameters {
                         let nonnull = subtract_null(context, assertion, value_param, None, negated, None);
-                        known_items.insert(key_name, (false, nonnull));
+                        known_items.insert(key_name, (false, template_key_offset(key_param, nonnull)));
                     } else {
                         continue;
                     }
@@ -2730,7 +2743,10 @@ where
                         false,
                         false,
                     ) {
-                        let nonnull = subtract_null(context, assertion, value_param, None, negated, None);
+                        let nonnull = template_key_offset(
+                            key_param,
+                            subtract_null(context, assertion, value_param, None, negated, None),
+                        );
                         *known_items = Some(KnownItems::from_iter([(key_name, (false, nonnull))]).into());
                     } else {
                         continue;

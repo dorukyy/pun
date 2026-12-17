@@ -14,6 +14,7 @@ use mago_codex::ttype::atomic::scalar::class_like_string::TClassLikeString;
 use mago_codex::ttype::atomic::scalar::float::TFloat;
 use mago_codex::ttype::atomic::scalar::int::TInteger;
 use mago_codex::ttype::atomic::scalar::string::{TStringCasing, TStringLiteral};
+use mago_codex::ttype::flags::UnionFlags;
 use mago_codex::ttype::template::variance::Variance;
 use mago_codex::ttype::union::TUnion;
 use mago_span::{HasSpan, Span};
@@ -1571,7 +1572,11 @@ impl Checker<'_, '_> {
                     let mut keys = vec![self.to_phpstan(key)];
                     let mut values = vec![self.to_phpstan(value)];
                     for (k, (_, v)) in k.known_items.iter().flat_map(|k| k.iter()) {
-                        keys.push(self.key(k));
+                        // An entry `isset()` or `??` asserted on `array<TKey, V>` is one of the `TKey` keys:
+                        // PHPStan's `array<TKey, V>&hasOffsetValue('kind', V)` (shipfastlabs/pun#255).
+                        if !v.flags.contains(UnionFlags::TEMPLATE_KEY_OFFSET) {
+                            keys.push(self.key(k));
+                        }
                         values.push(self.to_phpstan(v));
                     }
                     let mut parts = vec![Type::array(union(keys), union(values))];

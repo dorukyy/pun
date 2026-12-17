@@ -1660,16 +1660,18 @@ already went through `merge_return_type_with_native()`; it is renamed `merge_doc
 `crates/pun-analyse/tests/fixtures/coverage/param-native-union` covers it, with a nullable native type and a PHPDoc
 type that describes every native member as controls, against PHPStan 2.3.5.
 
-## A known entry of a template-keyed array does not add its key to the template
+## An entry `isset()` or `??` asserts on a template-keyed array does not add its key to the template
 
-`ttype/combiner.rs` `adjust_keyed_array_parameters()`: folding a known entry back into the array's parameters added
-the entry's literal key to the key type, so after `$data['kind'] ?? null` on `array<TKey, mixed>` the union of the
-two branches was `array<'kind'|TKey, mixed>`, and a copy built from it no longer fitted `array<TKey, mixed>`
-(shipfastlabs/pun#255). The entry is one of the `TKey` keys: PHPStan types the checked branch as
-`array<TKey, mixed>&hasOffsetValue('kind', mixed)`, and its union with the array before the check is
-`array<TKey, mixed>`. The literal key is no longer added when the key type holds a template whose bound can hold it.
-`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it, with an `int`-bound template as a
-control, against PHPStan 2.3.5. A write such as `if ($c) { $data['kind'] = 1; }` does make the key type `'kind'|TKey`
-in PHPStan, so `mago-analyzer`'s `expression/assignment/array_assignment.rs` adds a written literal key to such a
-template key itself; the fixture's `writeKind()` covers it. A plain `if (isset($data['kind']))` without `??` still
-dumps `'kind'|TKey` after the `if`; it is merged on another path.
+`ttype/flags.rs` adds `UnionFlags::TEMPLATE_KEY_OFFSET`, and `ttype/combiner.rs` `adjust_keyed_array_parameters()`
+reads it: folding a known entry back into the array's parameters added the entry's literal key to the key type, so
+after `$data['kind'] ?? null` on `array<TKey, mixed>` the union of the two branches was `array<'kind'|TKey, mixed>`,
+and a copy built from it no longer fitted `array<TKey, mixed>` (shipfastlabs/pun#255). That entry is one of the `TKey`
+keys: PHPStan types the checked branch as `array<TKey, mixed>&hasOffsetValue('kind', mixed)`, and its union with the
+array before the check is `array<TKey, mixed>`. mago-analyzer's reconciler marks the entry it adds for `isset()`, `??`
+and `array_key_exists()` on an array whose key type holds a template, and the combiner skips the literal key only for
+a marked entry whose template bound can hold it; the path that merges an entry with the value parameter keeps the mark.
+Every other entry adds its key, as PHPStan does: a write (`$data['kind'] = 1`), a shape in a union
+(`$c ? ['kind' => 1] : $data`) and `['kind' => 1] + $data` all give `array<'kind'|TKey, mixed>`.
+`crates/pun-analyse/tests/fixtures/coverage/coalesce-template-key` covers it against PHPStan 2.3.5: the `??` reads, an
+`int`-bound template, `isset()` inside and after the `if` as the marked cases, and `writeKind()`, `shape()` and
+`merged()` (with their `return.type` errors) as the unmarked ones.
