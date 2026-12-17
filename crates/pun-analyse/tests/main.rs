@@ -103,6 +103,7 @@ mod duplicate_array_keys;
 mod duplicate_functions;
 mod dynamic_callable_references;
 mod dynamic_methods;
+mod dynamic_property_names;
 mod empty_array_identity;
 mod empty_generic_arguments;
 mod enum_exists_narrowing;
