@@ -1,0 +1,29 @@
+{
+    "test": "Type/PunParentMethodQueryTest",
+    "configs": [
+        "tests/Type/data/config-with-migrations.neon"
+    ],
+    "cases": [
+        {
+            "file": "tests/Type/data/pun-parent-method-query.php",
+            "declares": [
+                "punparentmethodquery\\entry",
+                "punparentmethodquery\\auditentry",
+                "punparentmethodquery\\own",
+                "punparentmethodquery\\base",
+                "punparentmethodquery\\derived"
+            ],
+            "asserts": [
+                25,
+                56,
+                57,
+                58,
+                59,
+                60,
+                61,
+                62
+            ],
+            "errors": []
+        }
+    ]
+}

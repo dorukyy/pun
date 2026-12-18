@@ -417,10 +417,33 @@ impl ModelForwards {
                 || c.eq_ignore_ascii_case(b"self")
                 || c.eq_ignore_ascii_case(b"parent")
         });
-        let never = (codebase.get_declaring_method(class, method))
+        let declared = codebase
+            .get_declaring_method(class, method)
             .and_then(|m| m.return_type_metadata.as_ref())
-            .is_some_and(|t| t.type_union.is_never());
-        if never
+            .map(|t| &t.type_union);
+        // The declaring class's method decides: an `@method` tag (`@method static Builder|Entry query()`, read as
+        // `Builder<Entry>`) shadows Model's, so even a class name or `static` needs the called model's builder, when
+        // every type the tag returns is an Eloquent builder
+        let lower = mago_word::word(method.to_ascii_lowercase());
+        let pseudo = codebase
+            .get_declaring_method_class(class, method)
+            .and_then(|declaring| codebase.get_class_like(declaring.as_bytes()))
+            .is_some_and(|k| {
+                k.pseudo_methods.contains(&lower) || k.static_pseudo_methods.contains(&lower)
+            });
+        if pseudo {
+            let builder = declared.is_some_and(|t| {
+                t.types.iter().all(|t| match t {
+                    TAtomic::Object(TObject::Named(n)) => {
+                        codebase.is_instance_of(n.name.as_bytes(), BUILDER)
+                    }
+                    _ => false,
+                })
+            });
+            if !builder {
+                return None;
+            }
+        } else if declared.is_some_and(TUnion::is_never)
             || !references(returned, BUILDER)
                 && !(relative && references(returned, mago_codex::ttype::expander::BUILDER_OF))
         {
