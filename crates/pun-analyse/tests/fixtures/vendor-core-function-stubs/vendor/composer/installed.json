@@ -1,0 +1,14 @@
+{
+  "packages": [
+    {
+      "name": "acme/testing",
+      "version": "dev-main",
+      "install-path": "../acme/testing",
+      "autoload": {
+        "files": [
+          "library/helpers.php"
+        ]
+      }
+    }
+  ]
+}

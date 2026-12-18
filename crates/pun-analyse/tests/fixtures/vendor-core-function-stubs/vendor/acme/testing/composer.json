@@ -1,0 +1,4 @@
+{
+    "name": "acme/testing",
+    "autoload": {"files": ["library/helpers.php"]}
+}

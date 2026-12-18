@@ -47,3 +47,12 @@ fn a_package_function_replaces_the_stub_unless_its_path_names_a_polyfill() {
     let (got, want) = errors("vendor-function-stubs", "src/Uses.php");
     assert_eq!(got, want);
 }
+
+// A package's function does not replace the stub of a function PHP always defines (Mockery's `array_is_list()`,
+// #361), so the stub's assertion still narrows `mixed` to `list`: PHPStan 2.3.5's errors on src/Lists.php at level 6
+// after `composer install`
+#[test]
+fn a_package_function_keeps_the_stub_of_a_function_php_always_defines() {
+    let (got, want) = errors("vendor-core-function-stubs", "src/Lists.php");
+    assert_eq!(got, want);
+}

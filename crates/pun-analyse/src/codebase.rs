@@ -197,6 +197,24 @@ fn prelude(php_version: u32) -> (CodebaseMetadata, SymbolReferences) {
     }
 }
 
+/// The prelude files of the extensions every PHP build enables (Core, date, hash, json, pcre, random, Reflection,
+/// SPL and standard), whose functions PHPStan always reflects as internal. mago-prelude names each file
+/// `mago_prelude_extensions/<name>.php`.
+fn always_enabled_extension_stubs() -> [FileId; 9] {
+    [
+        "core",
+        "date",
+        "hash",
+        "json",
+        "pcre",
+        "random",
+        "reflection",
+        "spl",
+        "standard",
+    ]
+    .map(|extension| FileId::new(format!("mago_prelude_extensions/{extension}.php").as_bytes()))
+}
+
 /// Mago's prelude, encoded by build.rs.
 static PRELUDE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.bin"));
 
@@ -1141,13 +1159,17 @@ pub(crate) fn build(
         },
     );
     let (scanned, mut sources, mut used_aliases, mut api) = scanned?;
+    let always_enabled = always_enabled_extension_stubs();
     for chunk in scanned {
         // BetterReflectionProvider::getFunction(): a package's function is located in its file before the stubs, and
-        // NativeFunctionReflectionProvider gives way to it unless its path names a polyfill, so Laravel's `defer()`
-        // is not Swoole's
+        // NativeFunctionReflectionProvider gives way to it unless its path names a polyfill or PHP itself defines the
+        // function, so Laravel's `defer()` is not Swoole's, while Mockery's `array_is_list()` keeps the stub's
+        // assertions (#361)
         for (key, function) in &chunk.function_likes {
             if key.0.is_empty()
-                && (metadata.function_likes.get(key)).is_some_and(|f| f.flags.is_built_in())
+                && (metadata.function_likes.get(key)).is_some_and(|f| {
+                    f.flags.is_built_in() && !always_enabled.contains(&f.span.file_id)
+                })
                 && (sources.scanned.get(&function.span.file_id))
                     .and_then(|s| s.file.path.as_ref())
                     .is_some_and(|p| {

@@ -1,0 +1,15 @@
+{
+  "level": 6,
+  "errors": [
+    {
+      "line": 12,
+      "identifier": "phpstan.dumpType",
+      "message": "Dumped type: list"
+    },
+    {
+      "line": 15,
+      "identifier": "phpstan.dumpType",
+      "message": "Dumped type: list"
+    }
+  ]
+}
