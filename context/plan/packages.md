@@ -188,6 +188,11 @@ Every feature here keeps `vendor/` what Composer writes, and an unused feature c
 that Composer has no key for live in pun.toml (§6), as Bun keeps them in bunfig.toml's `[install]`: the
 `extra.pun.*` names below become pun.toml keys when they are built. Each one is built after the step it depends on.
 
+Pun's install speed takes its design from these package managers, as ideas only, with no code copied (Pushpak):
+pnpm's shared store with hardlinks into each project and its store integrity check (2 below), Bun's clone or hardlink
+installs and its split of the dependency file from the tool's own settings, uv's link-mode names (`clone`,
+`hardlink`, `copy`) and single cache directory, and Cargo's workspaces with one lock (1 below).
+
 1. **Workspaces (monorepos), as Cargo and pnpm have them.** Built, except where noted.
    - The root `pun.toml` opts in with `[workspace] members`, a list of globs (`["packages/*", "apps/*"]`) (Pushpak).
      Each member is a directory with its own composer.json, which needs a `name`. Pun adds a `path` repository per
