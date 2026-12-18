@@ -75,4 +75,17 @@ class Calls
         $query->has('foo');
         $model->with('foo');
     }
+
+    /**
+     * @param  class-string<Author&Authorable>  $both
+     * @param  class-string<Author>  $one
+     * @param  Builder<Author&Authorable>  $builder
+     */
+    public function intersections(string $both, string $one, Builder $builder, Author&Authorable $model): void
+    {
+        $both::query()->whereHas('foo');
+        $one::query()->whereHas('foo');
+        $builder->has('foo');
+        $model->with('foo');
+    }
 }

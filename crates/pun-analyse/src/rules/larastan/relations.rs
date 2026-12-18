@@ -194,7 +194,7 @@ fn model<'a>(c: &Checker<'a, '_>, on: &CalledOn) -> Option<&'a ClassLikeMetadata
                     let names: Vec<_> = first
                         .types
                         .iter()
-                        .filter_map(TAtomic::get_object_or_enum_name)
+                        .flat_map(TAtomic::get_all_object_names)
                         .map(|n| n.as_str_lossy().into_owned())
                         .collect();
                     match names.as_slice() {
@@ -202,7 +202,10 @@ fn model<'a>(c: &Checker<'a, '_>, on: &CalledOn) -> Option<&'a ClassLikeMetadata
                         _ => return None,
                     }
                 }
-                _ if is_a(c, n.name.as_bytes(), MODEL) => n.name.as_str_lossy().into_owned(),
+                // Larastan skips a model type with more than one object class, such as `Model&Interface`.
+                _ if n.intersection_types.is_none() && is_a(c, n.name.as_bytes(), MODEL) => {
+                    n.name.as_str_lossy().into_owned()
+                }
                 _ => return None,
             }
         }

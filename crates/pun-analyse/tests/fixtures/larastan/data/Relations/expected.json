@@ -192,6 +192,12 @@
             "line": 71,
             "identifier": "larastan.relationExistence",
             "message": "Relation 'magic' is not found in App\\PunRelations\\Author model."
+        },
+        {
+            "file": "Calls.php",
+            "line": 87,
+            "identifier": "larastan.relationExistence",
+            "message": "Relation 'foo' is not found in App\\PunRelations\\Author model."
         }
     ]
 }
